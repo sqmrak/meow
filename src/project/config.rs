@@ -394,6 +394,12 @@ pub struct Project {
     // app: Info.plist of the bundle and a directory copied into it
     pub info_plist: Option<String>,
     pub resources: Option<String>,
+    #[serde(default)]
+    pub resource_file: Vec<DebFile>,
+    #[serde(default)]
+    pub resource_tree: Vec<DebTree>,
+    #[serde(default)]
+    pub plist_vars: BTreeMap<String, String>,
     // app: bundle directory name, defaults to name
     pub bundle: Option<String>,
     // tweak: what the filter plist lists
@@ -969,6 +975,12 @@ pub struct Product {
     pub entitlements: Option<String>,
     pub info_plist: Option<String>,
     pub resources: Option<String>,
+    #[serde(default)]
+    pub resource_file: Vec<DebFile>,
+    #[serde(default)]
+    pub resource_tree: Vec<DebTree>,
+    #[serde(default)]
+    pub plist_vars: BTreeMap<String, String>,
     pub bundle: Option<String>,
     #[serde(default)]
     pub filter_bundles: Vec<String>,

@@ -1,17 +1,16 @@
-// `meow plist [--to xml|binary|json] [-o OUT | --in-place] FILE...` and `meow plist --get PATH FILE`
-
 use super::{parse, write, Format, Value};
 use std::io::{Read, Write};
 
-pub const USAGE: &str = "usage: meow plist [--to xml|binary|json] [-o OUT | --in-place] FILE...
+pub const USAGE: &str = "usage: meow plist [--to xml|binary|json] [--expand KEY=VALUE]... [-o OUT | --in-place] FILE...
        meow plist --get KEY.PATH FILE
 
   reads xml, binary and old style text plists, - is standard input or output
   --to F        output format, xml when left out. json fails on dates and data
   -o OUT        write the one input file to OUT
-  --in-place    rewrite every input file in its format
+  --expand KEY=VALUE  substitute a build variable in plist string values
+  --in-place    rewrite each file, defaulting to binary for binary input and xml otherwise
   --get PATH    print one value, dict keys and array indexes joined with dots: Filter.Bundles.0
-                a string, number or boolean prints as text, a dict or array as an xml plist";
+                a string, number or boolean prints as text, a dict or array in the selected output format";
 
 fn read_input(path: &str) -> Result<Vec<u8>, String> {
     if path == "-" {
@@ -57,6 +56,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut out: Option<&str> = None;
     let mut in_place = false;
     let mut get: Option<&str> = None;
+    let mut vars = std::collections::BTreeMap::new();
     let mut files: Vec<&str> = Vec::new();
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -74,6 +74,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 };
                 to_given = true;
             }
+            "--expand" => {
+                let (key, value) = it.next().and_then(|arg| arg.split_once('=')).ok_or("--expand needs KEY=VALUE")?;
+                vars.insert(key.to_string(), value.to_string());
+            }
             "-o" => out = Some(it.next().ok_or("-o needs a path")?),
             "--in-place" => in_place = true,
             "--get" => get = Some(it.next().ok_or("--get needs a key path")?),
@@ -83,6 +87,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if files.is_empty() {
         return Err(USAGE.to_string());
+    }
+
+    if !vars.is_empty() && (get.is_some() || in_place) {
+        return Err("--expand is for single-file conversion".to_string());
     }
 
     if let Some(path) = get {
@@ -120,7 +128,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if files.len() > 1 {
         return Err("several files need --in-place".to_string());
     }
-    let v = parse(&read_input(files[0])?).map_err(|e| format!("{}: {}", files[0], e))?;
+    let mut v = parse(&read_input(files[0])?).map_err(|e| format!("{}: {}", files[0], e))?;
+    if !vars.is_empty() {
+        super::expand_vars(&mut v, &vars).map_err(|e| format!("{}: {}", files[0], e))?;
+    }
     let bytes = write(&v, to).map_err(|e| format!("{}: {}", files[0], e))?;
     write_output(out.unwrap_or("-"), &bytes)
 }

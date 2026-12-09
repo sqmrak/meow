@@ -1,17 +1,16 @@
-// `meow migrate [DIR]` reads a theos project and writes the meow.toml that builds the same
-// thing: the Makefile, `control`, the filter plist, `layout/` and the plists of bundles.
-// everything it cannot carry over is listed as a note, nothing is dropped quietly
-
 mod make;
+mod xcode;
 
 use crate::plist;
 use make::Make;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub const USAGE: &str = "usage: meow migrate [DIR] [--write [--force]] [--set VAR=VALUE]...
+pub const USAGE: &str = "usage: meow migrate [DIR|PROJECT.xcodeproj] [--target NAME] [--configuration NAME] [--write [--force]] [--set VAR=VALUE]...
 
-  DIR            the theos project, the current directory when left out
+  DIR            a theos or xcode project directory, the current directory when left out
+  --target NAME  the ios app target, required if there is more than one
+  --configuration NAME  the xcode build configuration, defaults to the target default
   --write        write DIR/meow.toml instead of printing it, an existing file is kept unless --force
   --set VAR=VAL  a variable the Makefile reads from the environment, for ifeq blocks:
                  --set THEOS_PACKAGE_SCHEME=rootless --set FINALPACKAGE=1
@@ -22,10 +21,12 @@ pub struct Spec {
     write: bool,
     force: bool,
     set: Vec<(String, String)>,
+    target: Option<String>,
+    configuration: Option<String>,
 }
 
 pub fn parse_args(args: &[String]) -> Result<Spec, String> {
-    let mut s = Spec { dir: PathBuf::from("."), write: false, force: false, set: Vec::new() };
+    let mut s = Spec { dir: PathBuf::from("."), write: false, force: false, set: Vec::new(), target: None, configuration: None };
     let mut dir_given = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -33,6 +34,8 @@ pub fn parse_args(args: &[String]) -> Result<Spec, String> {
             "-h" | "--help" => return Err(USAGE.to_string()),
             "--write" => s.write = true,
             "--force" => s.force = true,
+            "--target" => s.target = Some(it.next().ok_or("--target needs a name")?.clone()),
+            "--configuration" => s.configuration = Some(it.next().ok_or("--configuration needs a name")?.clone()),
             "--set" => {
                 let v = it.next().ok_or("migrate: --set needs VAR=VALUE")?;
                 let (k, val) = v.split_once('=').ok_or_else(|| format!("migrate: --set wants VAR=VALUE, got {}", v))?;
@@ -552,6 +555,14 @@ fn project_name(dir: &Path) -> String {
 }
 
 pub fn run(s: &Spec) -> Result<(), String> {
+    if let Some((root, project)) = xcode::find(s)? {
+        let (out, notes) = xcode::convert(s, &root, &project)?;
+        return emit(s, &root, &out, notes);
+    }
+    run_theos(s)
+}
+
+fn run_theos(s: &Spec) -> Result<(), String> {
     let mut w = Walk { root: s.dir.clone(), set: &s.set, notes: Vec::new() };
     let info = collect(&s.dir, "", &mut w)?;
     if info.products.is_empty() {
@@ -662,10 +673,15 @@ pub fn run(s: &Spec) -> Result<(), String> {
         }
     }
 
+    emit(s, &s.dir, &out, w.notes)
+}
+
+fn emit(s: &Spec, root: &Path, out: &str, notes: Vec<String>) -> Result<(), String> {
+    let mut w = Walk { root: root.to_path_buf(), set: &s.set, notes };
     // the result has to load, otherwise the notes say why
-    match toml::from_str::<crate::config::Config>(&out) {
+    match toml::from_str::<crate::config::Config>(out) {
         Ok(mut cfg) => {
-            if let Err(e) = crate::kinds::expand(&mut cfg, &s.dir) {
+            if let Err(e) = crate::kinds::expand(&mut cfg, root) {
                 w.note(format!("the file does not build yet: {}", e));
             }
         }
@@ -676,11 +692,11 @@ pub fn run(s: &Spec) -> Result<(), String> {
         eprintln!("note: {}", n);
     }
     if s.write {
-        let to = s.dir.join("meow.toml");
+        let to = root.join("meow.toml");
         if to.exists() && !s.force {
             return Err(format!("{} exists, pass --force to replace it", to.display()));
         }
-        std::fs::write(&to, &out).map_err(|e| format!("{}: {}", to.display(), e))?;
+        std::fs::write(&to, out).map_err(|e| format!("{}: {}", to.display(), e))?;
         eprintln!("wrote {}", to.display());
     } else {
         print!("{}", out);
@@ -705,9 +721,83 @@ mod tests {
 
     fn migrate(d: &Path, set: &[(&str, &str)]) -> String {
         let set: Vec<(String, String)> = set.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let spec = Spec { dir: d.to_path_buf(), write: true, force: true, set };
+        let spec = Spec { dir: d.to_path_buf(), write: true, force: true, set, target: None, configuration: None };
         run(&spec).unwrap();
         std::fs::read_to_string(d.join("meow.toml")).unwrap()
+    }
+
+    const XCODE: &str = include_str!("../../tests/migrate/project.pbxproj");
+    const XCODE_PLIST: &str = r#"{ CFBundleExecutable = "$(EXECUTABLE_NAME)"; CFBundleIdentifier = "${PRODUCT_BUNDLE_IDENTIFIER}"; CFBundlePackageType = APPL; }"#;
+
+    fn xcode_fixture(tag: &str, pbxproj: &str) -> PathBuf {
+        project(tag, &[
+            ("Greeting.xcodeproj/project.pbxproj", pbxproj),
+            ("App Sources/main.c", "int main(void) { return 0; }"),
+            ("App Sources/Read Me.txt", "hello"),
+            ("App Sources/en.lproj/Localizable.strings", r#""Hello" = "Hello";"#),
+            ("App Sources/Extras/data.bin", "data"),
+            ("App Sources/Info.plist", XCODE_PLIST),
+        ])
+    }
+
+    #[test]
+    fn xcode_migration_expands_sources_plist_and_resources_into_an_ipa() {
+        let d = xcode_fixture("xcode", XCODE);
+        let spec = parse_args(&[d.join("Greeting.xcodeproj").display().to_string(), "--write".into()]).unwrap();
+        run(&spec).unwrap();
+        assert!(!d.join("Greeting.xcodeproj/meow.toml").exists());
+        let generated = d.join("meow.toml");
+        let text = std::fs::read_to_string(&generated).unwrap();
+        assert!(text.contains(r#""-DCOMMON=1", "-DRELEASE=1""#));
+        assert!(text.contains(r#""-weak_framework", "Foundation""#));
+        let cfg = crate::config::load(&generated).unwrap();
+        assert_eq!(cfg.target["Greeting"].src[0].files, ["App Sources/main.c"]);
+        assert_eq!(cfg.verify["verify-Greeting"].slices, ["armv7", "arm64"]);
+        let ipa = &cfg.ipa["Greeting-ipa"];
+        assert_eq!(ipa.prefix, "Payload/Greeting.app");
+        assert!(ipa.file.iter().any(|file| file.to == "en.lproj/Localizable.strings"));
+        assert!(ipa.file.iter().any(|file| file.to == "Read Me.txt"));
+        assert!(ipa.tree.iter().any(|tree| tree.to == "Extras"));
+        let plist_out = d.join(&cfg.step["plist-Greeting"].outputs[0]);
+        std::fs::create_dir_all(plist_out.parent().unwrap()).unwrap();
+        let mut args = cfg.step["plist-Greeting"].run[0][2..].to_vec();
+        let output = args.iter().position(|arg| arg == "-o").unwrap() + 1;
+        args[output] = plist_out.display().to_string();
+        *args.last_mut().unwrap() = d.join("App Sources/Info.plist").display().to_string();
+        crate::plist::run(&args).unwrap();
+        let info = crate::plist::parse(&std::fs::read(plist_out).unwrap()).unwrap();
+        assert_eq!(info.get("CFBundleExecutable").and_then(crate::plist::Value::as_str), Some("Greeting"));
+        assert_eq!(info.get("CFBundleIdentifier").and_then(crate::plist::Value::as_str), Some("org.example.Greeting"));
+        assert!(run(&spec).unwrap_err().contains("exists"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn xcode_configuration_can_be_selected_and_unsupported_phases_are_reported() {
+        let d = xcode_fixture("xcode-selection", XCODE);
+        let spec = parse_args(&[
+            d.display().to_string(), "--target".into(), "Greeting".into(), "--configuration".into(), "Debug".into(),
+        ]).unwrap();
+        let (root, file) = xcode::find(&spec).unwrap().unwrap();
+        let (text, notes) = xcode::convert(&spec, &root, &file).unwrap();
+        assert!(text.contains(r#"min_ios = "12.0""#));
+        assert!(text.contains(r#"archs = ["arm64"]"#));
+        assert!(text.contains("org.example.debug"));
+        assert!(notes.iter().any(|note| note.contains("post build")));
+        assert!(!text.contains("exit 1"));
+        std::fs::create_dir(d.join("Other.xcodeproj")).unwrap();
+        assert!(run(&spec).unwrap_err().contains("several .xcodeproj"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn xcode_rejects_an_unresolved_plist_build_variable() {
+        let d = xcode_fixture("xcode-bad-plist", XCODE);
+        std::fs::write(d.join("App Sources/Info.plist"), XCODE_PLIST.replace("EXECUTABLE_NAME", "UNKNOWN")).unwrap();
+        let spec = parse_args(&[d.display().to_string(), "--write".into()]).unwrap();
+        assert!(run(&spec).unwrap_err().contains("unknown Xcode build variable UNKNOWN"));
+        assert!(!d.join("meow.toml").exists());
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     const FILTER: &str = "{ Filter = { Bundles = ( \"com.apple.springboard\" ); Executables = ( Preferences ); Mode = Any; }; }";
@@ -804,9 +894,9 @@ mod tests {
         }
         // no product and no Makefile are errors
         let e = project("empty", &[("Makefile", "A = 1\n")]);
-        assert!(run(&Spec { dir: e.clone(), write: false, force: false, set: Vec::new() }).unwrap_err().contains("no product"));
+        assert!(run(&Spec { dir: e.clone(), write: false, force: false, set: Vec::new(), target: None, configuration: None }).unwrap_err().contains("no product"));
         let n = project("none", &[("x", "")]);
-        assert!(run(&Spec { dir: n.clone(), write: false, force: false, set: Vec::new() }).unwrap_err().contains("no Makefile"));
+        assert!(run(&Spec { dir: n.clone(), write: false, force: false, set: Vec::new(), target: None, configuration: None }).unwrap_err().contains("no Makefile"));
         for x in [d, e, n] {
             std::fs::remove_dir_all(&x).unwrap();
         }
@@ -815,7 +905,7 @@ mod tests {
     #[test]
     fn an_existing_meow_toml_is_kept_without_force() {
         let d = project("keep", &[("Makefile", "TOOL_NAME = t\nt_FILES = t.c\n"), ("t.c", ""), ("meow.toml", "mine")]);
-        let spec = Spec { dir: d.clone(), write: true, force: false, set: Vec::new() };
+        let spec = Spec { dir: d.clone(), write: true, force: false, set: Vec::new(), target: None, configuration: None };
         assert!(run(&spec).unwrap_err().contains("--force"));
         assert_eq!(std::fs::read_to_string(d.join("meow.toml")).unwrap(), "mine");
         std::fs::remove_dir_all(&d).unwrap();

@@ -831,6 +831,9 @@ fn expand_project(cfg: &mut Config, root: &Path) -> Result<()> {
                 entitlements: p.entitlements.clone(),
                 info_plist: p.info_plist.clone(),
                 resources: p.resources.clone(),
+                resource_file: p.resource_file.clone(),
+                resource_tree: p.resource_tree.clone(),
+                plist_vars: p.plist_vars.clone(),
                 bundle: p.bundle.clone(),
                 filter_bundles: p.filter_bundles.clone(),
                 filter_executables: p.filter_executables.clone(),
@@ -985,7 +988,7 @@ fn expand_project(cfg: &mut Config, root: &Path) -> Result<()> {
     let mut trees: Vec<DebTree> = Vec::new();
     let mut data: Vec<DebData> = Vec::new();
     let mut verifies: Vec<String> = Vec::new();
-    let mut apps: Vec<(String, String, String, Option<String>, String)> = Vec::new();
+    let mut apps: Vec<(String, String, String, Vec<DebFile>, Vec<DebTree>)> = Vec::new();
     let mut built: Vec<Built> = Vec::new();
     let mut plist_steps: Vec<String> = Vec::new();
 
@@ -1155,13 +1158,13 @@ fn expand_project(cfg: &mut Config, root: &Path) -> Result<()> {
         let exe = matches!(kind, Kind::Tool | Kind::App | Kind::Appex);
         let dylib = matches!(kind, Kind::Tweak | Kind::Library | Kind::Bundle | Kind::Framework);
         let in_bundle = matches!(kind, Kind::App | Kind::Bundle | Kind::Framework | Kind::Appex);
-        if !in_bundle && (pr.info_plist.is_some() || pr.resources.is_some() || pr.bundle.is_some()) {
+        if !in_bundle && (pr.info_plist.is_some() || pr.resources.is_some() || !pr.resource_file.is_empty() || !pr.resource_tree.is_empty() || pr.bundle.is_some()) {
             return err(format!("product {}: info_plist, resources and bundle are for kind app, bundle, framework and appex", pn));
         }
         if kind != Kind::Bundle && pr.bundle_extension.is_some() {
             return err(format!("product {}: bundle_extension is for kind = \"bundle\"", pn));
         }
-        if !in_bundle && pr.plist.is_some() {
+        if !in_bundle && (pr.plist.is_some() || !pr.plist_vars.is_empty()) {
             return err(format!("product {}: plist is for kind app, bundle, framework and appex", pn));
         }
         if kind != Kind::Tweak && (!pr.filter_bundles.is_empty() || !pr.filter_executables.is_empty()) {
@@ -1403,7 +1406,15 @@ fn expand_project(cfg: &mut Config, root: &Path) -> Result<()> {
                     // a binary plist is not utf-8, the file still has to exist
                     if root.join(&plist).is_file() { Ok(String::new()) } else { Err(Error(format!("{}: {}", plist, e))) }
                 })?;
-                if let Some(exe_name) = plist_string(&text, "CFBundleExecutable") {
+                let exe_name = if pr.plist_vars.is_empty() {
+                    plist_string(&text, "CFBundleExecutable")
+                } else {
+                    let bytes = std::fs::read(root.join(&plist)).map_err(|e| Error(format!("{}: {}", plist, e)))?;
+                    let mut value = crate::plist::parse(&bytes).map_err(|e| Error(format!("{}: {}", plist, e)))?;
+                    crate::plist::expand_vars(&mut value, &pr.plist_vars).map_err(|e| Error(format!("{}: {}", plist, e)))?;
+                    value.get("CFBundleExecutable").and_then(crate::plist::Value::as_str).map(str::to_string)
+                };
+                if let Some(exe_name) = exe_name {
                     if exe_name != *pn {
                         return err(format!("{}: CFBundleExecutable is {} but the binary is named {}", plist, exe_name, pn));
                     }
@@ -1414,7 +1425,7 @@ fn expand_project(cfg: &mut Config, root: &Path) -> Result<()> {
                     }
                 }
                 // the plist is checked as written, what goes into the package may be converted
-                let packaged = match pr.plist.clone().or_else(|| p.plist.clone()) {
+                let packaged = match pr.plist.as_deref().or(p.plist.as_deref()).or_else(|| (!pr.plist_vars.is_empty()).then_some("xml")) {
                     None => plist.clone(),
                     Some(fmt) => {
                         if fmt != "binary" && fmt != "xml" {
@@ -1428,7 +1439,14 @@ fn expand_project(cfg: &mut Config, root: &Path) -> Result<()> {
                         cfg.step.insert(
                             step.clone(),
                             Step {
-                                run: vec![vec![exe_path()?, "plist".to_string(), "--to".to_string(), fmt, "-o".to_string(), out.clone(), plist.clone()]],
+                                run: vec![{
+                                    let mut argv = vec![exe_path()?, "plist".to_string(), "--to".to_string(), fmt.to_string(), "-o".to_string(), out.clone()];
+                                    for (key, value) in &pr.plist_vars {
+                                        argv.extend(["--expand".to_string(), format!("{}={}", key, value)]);
+                                    }
+                                    argv.push(plist.clone());
+                                    argv
+                                }],
                                 outputs: vec![out.clone()],
                                 ..Default::default()
                             },
@@ -1439,14 +1457,18 @@ fn expand_project(cfg: &mut Config, root: &Path) -> Result<()> {
                 };
                 files.push(DebFile { from: product.clone(), to: join(&format!("{}/{}", dir, pn)), mode: Some("755".to_string()), replace: false });
                 files.push(DebFile { from: packaged.clone(), to: join(&format!("{}/Info.plist", dir)), mode: None, replace: false });
+                let mut resource_trees = pr.resource_tree.clone();
                 if let Some(r) = &pr.resources {
-                    // theos keeps Info.plist in Resources, it is packaged on its own below
+                    // theos keeps Info.plist in Resources, it is packaged on its own above
                     let inside = plist.strip_prefix(&format!("{}/", r.trim_end_matches('/'))).map(|rel| vec![rel.to_string()]).unwrap_or_default();
-                    trees.push(DebTree { from: r.clone(), to: join(&dir), exclude: inside, ..Default::default() });
+                    resource_trees.push(DebTree { from: r.clone(), exclude: inside, ..Default::default() });
                 }
+                let destination = |to: &str| if to.is_empty() { join(&dir) } else { join(&format!("{}/{}", dir, to)) };
+                files.extend(pr.resource_file.iter().map(|f| DebFile { to: destination(&f.to), ..f.clone() }));
+                trees.extend(resource_trees.iter().map(|t| DebTree { to: destination(&t.to), ..t.clone() }));
                 if kind == Kind::App {
                     let bundle = pr.bundle.clone().unwrap_or_else(|| pn.clone());
-                    apps.push((pn.clone(), bundle, packaged, pr.resources.clone(), plist.clone()));
+                    apps.push((pn.clone(), bundle, packaged, pr.resource_file.clone(), resource_trees));
                 }
             }
             Kind::Objects | Kind::Rust | Kind::Go => unreachable!(),
@@ -1537,7 +1559,7 @@ fn expand_project(cfg: &mut Config, root: &Path) -> Result<()> {
         );
     }
 
-    for (pn, bundle, plist, resources, plist_of_app) in apps {
+    for (pn, bundle, plist, resource_files, resource_trees) in apps {
         let version_part = version.as_ref().map(|v| format!("_{}", v)).unwrap_or_default();
         let product = built.iter().find(|b| b.last == pn || b.last == format!("{}-fat", pn)).map(|b| b.product.clone()).unwrap_or_default();
         let mut needs: Vec<String> = built.iter().filter(|b| b.product == product).filter_map(|b| b.verify.clone()).collect();
@@ -1545,21 +1567,18 @@ fn expand_project(cfg: &mut Config, root: &Path) -> Result<()> {
         if version_check_needed {
             needs.push("version-check".to_string());
         }
-        let mut itrees = Vec::new();
-        if let Some(r) = resources {
-            let inside = plist_of_app.strip_prefix(&format!("{}/", r.trim_end_matches('/'))).map(|rel| vec![rel.to_string()]).unwrap_or_default();
-            itrees.push(DebTree { from: r, to: String::new(), exclude: inside, ..Default::default() });
-        }
+        let mut ipa_files = vec![
+            DebFile { from: product, to: pn.clone(), mode: Some("755".to_string()), replace: false },
+            DebFile { from: plist, to: "Info.plist".to_string(), mode: None, replace: false },
+        ];
+        ipa_files.extend(resource_files);
         cfg.ipa.insert(
             format!("{}-ipa", pn),
             Ipa {
                 output: format!("build/{}{}.ipa", pn, version_part),
                 prefix: format!("Payload/{}.app", bundle),
-                file: vec![
-                    DebFile { from: product, to: pn.clone(), mode: Some("755".to_string()), replace: false },
-                    DebFile { from: plist, to: "Info.plist".to_string(), mode: None, replace: false },
-                ],
-                tree: itrees,
+                file: ipa_files,
+                tree: resource_trees,
                 needs,
                 ..Default::default()
             },

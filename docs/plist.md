@@ -7,12 +7,15 @@ meow plist Info.plist                       # xml to standard output
 meow plist --to binary -o out.plist in.plist
 meow plist --to xml --in-place a.plist b.plist
 meow plist --to json Info.plist
-meow plist --get Filter.Bundles.0 Tweak.plist   # dict keys and array indexes joined with dots
+meow plist --expand PRODUCT_NAME=Example -o out.plist Info.plist
+meow plist --get Filter.Bundles.0 Tweak.plist   # read a value by key path
 ```
 
 - `--to xml|binary|json`, xml when left out. json fails on dates and data, which it cannot hold
-- `-o OUT` writes the one input file to OUT, `--in-place` rewrites every input file, keeping its format unless `--to` is given. `-` is standard input or output
-- `--get PATH` prints a string, number or boolean as text and a dict or array as a plist
+- `-o OUT` writes one input file to OUT. `-` selects standard input or output
+- `--in-place` rewrites each input file. it preserves binary plists and writes other formats as xml unless `--to` selects a format
+- repeat `--expand KEY=VALUE` to substitute `$(KEY)` and `${KEY}` in string values during single-file conversion. an undefined variable is an error
+- `--get PATH` takes dict keys and array indexes separated by dots. strings, numbers and booleans print as text. other values use the selected output format
 - the old text format (`{ Filter = { Bundles = ( "a" ); }; }`) holds strings and data only. a strings file (`"a" = "b";`) reads as a dict
 - integers are 64 bit, dates are kept to the second as xml writes them. a nesting deeper than 128 levels is an error, it protects against files that refer to themselves
 

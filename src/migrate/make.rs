@@ -485,7 +485,6 @@ impl Make {
                 continue;
             }
             if line.starts_with('\t') {
-                // a recipe line
                 continue;
             }
             let l = strip_comment(&line);
@@ -496,11 +495,11 @@ impl Make {
             let (kw, rest) = t.split_once(char::is_whitespace).map(|(a, b)| (a, b.trim())).unwrap_or((t, ""));
             match kw {
                 "ifeq" | "ifneq" | "ifdef" | "ifndef" => {
-                    let v = if active { self.cond(kw, rest) } else { false };
+                    let v = active && self.cond(kw, rest);
                     if active {
                         self.note(format!("{} {} is {} here, set the variables it reads with --set", kw, rest, v));
                     }
-                    stack.push((active && v, active && v, active));
+                    stack.push((v, v, active));
                     continue;
                 }
                 "else" => {

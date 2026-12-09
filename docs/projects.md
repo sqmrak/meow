@@ -34,6 +34,8 @@ maintainer = "you"
 - `entitlements`: the binary is signed with ldid either way, this adds the entitlements
 - `info_plist`, `resources`, `bundle`: app, bundle, framework and appex. the plist is required, `CFBundleExecutable` must be the name, `resources` is copied into the bundle, `bundle` is the directory name and defaults to the name
 - `plist`: `binary` or `xml`, the format `Info.plist` has in the package, see [plist](plist.md)
+- `plist_vars`: values for `$(NAME)` and `${NAME}` in source Info.plist strings. unknown variables fail the build
+- `resource_file`, `resource_tree`: extra bundle files and directories. `from` is relative to the project and `to` is relative to the bundle
 - `bundle_extension`: bundle only, `bundle` when left out, `prefs` for example
 - `install`: tool, library, bundle, framework and appex, see below
 - `filter_bundles`, `filter_executables`: tweak only, one of them is required

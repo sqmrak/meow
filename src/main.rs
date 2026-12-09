@@ -46,9 +46,9 @@ commands:
                                                check every slice of FILE is signed
   setup [COMPONENT|all]... [--to DIR] [--xcode P]   no component lists them, else install the toolchain, headers, sdks, rust, go and swift
   sdk [VERSION|all]... [--to DIR] [--force]    no version lists the ios sdks, a version downloads it into $THEOS/sdks
-  migrate [DIR] [--write] [--set VAR=VALUE]... make a meow.toml from a theos project, notes list what did not carry over
+  migrate [DIR|PROJECT.xcodeproj] [options]     generate a manifest from theos or an xcode ios app
   new [TEMPLATE NAME] [--id ID] [--dir DIR]    no template lists them, else write a new project from one
-  plist [--to xml|binary|json] [-o OUT | --in-place] FILE...   convert property lists, --get PATH FILE prints a value
+  plist [--to xml|binary|json] [options] FILE...   convert property lists, --get PATH FILE prints a value
   logos [-c key=value]... FILE                 run the logos preprocessor on a .x or .xm file, `logos logify` makes hooks from a header";
 
 struct Cli {

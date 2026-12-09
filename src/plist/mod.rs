@@ -84,6 +84,58 @@ pub fn parse(bytes: &[u8]) -> Result<Value, String> {
     }
 }
 
+pub(crate) fn substitute_vars(
+    text: &str,
+    mut resolve: impl FnMut(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut rest = text;
+    let mut out = String::new();
+    while let Some(start) = rest.find('$') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start + 1..];
+        let end_marker = match rest.as_bytes().first() {
+            Some(b'(') => ')',
+            Some(b'{') => '}',
+            _ => {
+                out.push('$');
+                continue;
+            }
+        };
+        let end = rest.find(end_marker).ok_or("unterminated build variable")?;
+        out.push_str(&resolve(&rest[1..end])?);
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+pub(crate) fn map_strings(
+    value: &mut Value,
+    map: &mut impl FnMut(&str) -> Result<String, String>,
+) -> Result<(), String> {
+    match value {
+        Value::Dict(entries) => {
+            for (_, child) in entries {
+                map_strings(child, map)?;
+            }
+        }
+        Value::Array(children) => {
+            for child in children {
+                map_strings(child, map)?;
+            }
+        }
+        Value::String(text) => *text = map(text)?,
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(crate) fn expand_vars(value: &mut Value, vars: &std::collections::BTreeMap<String, String>) -> Result<(), String> {
+    map_strings(value, &mut |text| {
+        substitute_vars(text, |key| vars.get(key).cloned().ok_or_else(|| format!("unknown plist build variable {}", key)))
+    })
+}
+
 pub fn write(v: &Value, f: Format) -> Result<Vec<u8>, String> {
     match f {
         Format::Xml => Ok(xml::write(v).into_bytes()),

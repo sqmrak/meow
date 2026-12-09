@@ -1,16 +1,18 @@
 # migrate
 
-`meow migrate` reads a theos project and writes the `meow.toml` that builds the same thing. nothing is run: the Makefile is read, not executed.
+`meow migrate` prints a meow.toml for a theos project or a native ios app in an xcode project. the Makefile and xcode build phases are read without running them.
 
 ```bash
 meow migrate                      # print to standard output, notes to standard error
-meow migrate ~/dev/mytweak --write
+meow migrate path/to/mytweak --write
+meow migrate path/to/App.xcodeproj --write
+meow migrate path/to/App.xcodeproj --target App --configuration Release
 meow migrate --set THEOS_PACKAGE_SCHEME=rootless --set FINALPACKAGE=1
 ```
 
-`--write` writes `DIR/meow.toml` and keeps an existing one unless `--force` is given. `--set VAR=VALUE` gives the variables that `ifeq` and `ifdef` blocks read from the environment, they count as unset otherwise.
+`--write` writes `meow.toml` in the project directory, next to the `.xcodeproj` for xcode, and keeps an existing file unless `--force` is given. `--set VAR=VALUE` gives the variables that `ifeq` and `ifdef` blocks read from the environment, they count as unset otherwise.
 
-## what is read
+## theos inputs
 
 - `Makefile`: `TARGET` (the sdk and the deployment target), `ARCHS`, `THEOS_PACKAGE_SCHEME`, `TWEAK_NAME`, `APPLICATION_NAME`, `TOOL_NAME`, `BUNDLE_NAME`, `FRAMEWORK_NAME`, `LIBRARY_NAME`, and for each of them `_FILES`, `_FRAMEWORKS`, `_PRIVATE_FRAMEWORKS`, `_LIBRARIES`, `_CFLAGS`, `_OBJCFLAGS`, `_CCFLAGS`, `_LDFLAGS`, `_CODESIGN_FLAGS`, `_INSTALL_PATH`, `_BUNDLE_EXTENSION`, `_LOGOS_DEFAULT_GENERATOR`, `_ARCHS`, `_SWIFTFLAGS`, `_SWIFT_BRIDGING_HEADER`. `ADDITIONAL_CFLAGS`, `ADDITIONAL_OBJCFLAGS` and `ADDITIONAL_LDFLAGS` count for every product
 - `SUBPROJECTS`: each subproject is read from its own directory and becomes a `[product.NAME]`
@@ -41,3 +43,11 @@ every one of these is a line `note: ...` on standard error:
 - if the written file does not load or does not expand against the files in the directory, the reason is a note as well
 
 a Makefile that gives no product, such as a static library or a project that only copies prebuilt files, is an error and nothing is written.
+
+## xcode inputs
+
+pass an `.xcodeproj` or its parent directory. if the directory has a Makefile, directory form selects theos. pass the bundle explicitly to select xcode. use `--target NAME` when there are several app targets. `--configuration NAME` selects the project and target settings of that name. the target default is used when the option is left out.
+
+the importer reads explicit source, framework and resource phases, project and target build settings, and the source Info.plist named by `INFOPLIST_FILE`. the file stays in place. meow substitutes its build variables when it packages the app. ordinary resource files, localized files and folder references are copied into the app bundle. with no package table, `meow build` builds an ipa.
+
+review the notes before building. workspaces, synchronized source groups, xcconfig files, generated Info.plist keys, per-file flags, external targets, scripts, and resources that need apple's compilers require manual migration. xcode signing settings are replaced by meow's usual ldid signing.

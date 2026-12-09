@@ -1,0 +1,87 @@
+// !$*UTF8*$!
+{
+    rootObject = PROJECT;
+    objects = {
+        PROJECT = {
+            isa = PBXProject;
+            developmentRegion = en;
+            buildConfigurationList = PROJECT_CONFIGS;
+            mainGroup = ROOT;
+            targets = (APP, TESTS);
+        };
+        ROOT = { isa = PBXGroup; sourceTree = "<group>"; children = (SOURCES, FRAMEWORK); };
+        SOURCES = {
+            isa = PBXGroup;
+            sourceTree = "<group>";
+            path = "App Sources";
+            children = (MAIN, DOCUMENT, LOCALIZED, EXTRAS);
+        };
+        MAIN = { isa = PBXFileReference; sourceTree = "<group>"; path = main.c; };
+        DOCUMENT = { isa = PBXFileReference; sourceTree = "<group>"; path = "Read Me.txt"; };
+        LOCALIZED = { isa = PBXVariantGroup; sourceTree = "<group>"; children = (ENGLISH); };
+        ENGLISH = { isa = PBXFileReference; sourceTree = "<group>"; name = en; path = en.lproj/Localizable.strings; };
+        EXTRAS = { isa = PBXFileReference; sourceTree = "<group>"; lastKnownFileType = folder; path = Extras; };
+        FRAMEWORK = { isa = PBXFileReference; sourceTree = SDKROOT; path = System/Library/Frameworks/Foundation.framework; };
+        BUILD_MAIN = { isa = PBXBuildFile; fileRef = MAIN; };
+        BUILD_DOCUMENT = { isa = PBXBuildFile; fileRef = DOCUMENT; };
+        BUILD_LOCALIZED = { isa = PBXBuildFile; fileRef = LOCALIZED; };
+        BUILD_EXTRAS = { isa = PBXBuildFile; fileRef = EXTRAS; };
+        BUILD_FRAMEWORK = { isa = PBXBuildFile; fileRef = FRAMEWORK; settings = { ATTRIBUTES = (Weak); }; };
+        COMPILE = { isa = PBXSourcesBuildPhase; files = (BUILD_MAIN); };
+        COPY = { isa = PBXResourcesBuildPhase; files = (BUILD_DOCUMENT, BUILD_LOCALIZED, BUILD_EXTRAS); };
+        LINK = { isa = PBXFrameworksBuildPhase; files = (BUILD_FRAMEWORK); };
+        SCRIPT = { isa = PBXShellScriptBuildPhase; name = "post build"; shellScript = "exit 1"; };
+        APP = {
+            isa = PBXNativeTarget;
+            name = Greeting;
+            productType = "com.apple.product-type.application";
+            buildConfigurationList = APP_CONFIGS;
+            buildPhases = (COMPILE, COPY, LINK, SCRIPT);
+        };
+        TESTS = { isa = PBXNativeTarget; name = Tests; productType = "com.apple.product-type.bundle.unit-test"; };
+        PROJECT_CONFIGS = {
+            isa = XCConfigurationList;
+            buildConfigurations = (PROJECT_RELEASE, PROJECT_DEBUG);
+            defaultConfigurationName = Release;
+        };
+        PROJECT_RELEASE = {
+            isa = XCBuildConfiguration;
+            name = Release;
+            buildSettings = {
+                SDKROOT = iphoneos;
+                IPHONEOS_DEPLOYMENT_TARGET = 5.0;
+                ARCHS = "$(ARCHS_STANDARD_32_64_BIT)";
+                GCC_PREPROCESSOR_DEFINITIONS = ("COMMON=1");
+            };
+        };
+        PROJECT_DEBUG = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 12.0; ARCHS = arm64; };
+        };
+        APP_CONFIGS = {
+            isa = XCConfigurationList;
+            buildConfigurations = (APP_RELEASE, APP_DEBUG);
+            defaultConfigurationName = Release;
+        };
+        APP_RELEASE = {
+            isa = XCBuildConfiguration;
+            name = Release;
+            buildSettings = {
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                PRODUCT_BUNDLE_IDENTIFIER = "org.example.$(PRODUCT_NAME:rfc1034identifier)";
+                INFOPLIST_FILE = "$(SRCROOT)/App Sources/Info.plist";
+                GCC_PREPROCESSOR_DEFINITIONS = ("$(inherited)", "RELEASE=1");
+            };
+        };
+        APP_DEBUG = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                PRODUCT_BUNDLE_IDENTIFIER = "org.example.debug";
+                INFOPLIST_FILE = "App Sources/Info.plist";
+            };
+        };
+    };
+}
