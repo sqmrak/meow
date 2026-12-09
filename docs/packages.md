@@ -84,8 +84,8 @@ version_checks = [{ file = "Info.plist", key = "GKReleaseVersion" }]
 ## install
 
 ```bash
-meow install --host iphone.local build/app.deb
-meow install --host iphone.local --user root --port 22 --password-env DEVICE_PW --legacy build/app.deb
+meow install --host ios-host.local build/app.deb
+meow install --host ios-host.local --user root --port 22 --password-env DEVICE_PW --legacy build/app.deb
 ```
 
 copies the deb to `/tmp/meow-<name>` with scp, runs `dpkg -i` over ssh, then removes the file whether dpkg succeeded or not. a key is used when the device has one. otherwise the password comes from the environment variable named by `--password-env` and goes to `sshpass` in its environment, never on a command line where ps would show it. `--legacy` adds the key exchange, host key and cipher algorithms that the ssh servers of ios 5 to 10 still offer. host and user may hold letters, digits and `. - _` only. it runs only when you call it, `build` never installs.

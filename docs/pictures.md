@@ -2,7 +2,9 @@
 
 icons, launch images, glyphs and sprites are made by meow itself: png reading and writing, lanczos resizing, rounded corners, alpha compositing and an svg rasterizer are built in. no pillow, rsvg or ffmpeg.
 
-each table makes one step: `icons-NAME`, `launch-NAME`, `glyphs-NAME` or `image-NAME`. its outputs are the files it writes. the outputs live in the source tree, so the step keeps them until the new ones are written and writes each through a temporary name, a failed run leaves the old file. `needs = [...]` and the step names work like any other step, for example `needs = ["icons-plain"]` on a product.
+each table creates an `icons-NAME`, `launch-NAME`, `glyphs-NAME` or `image-NAME` step.
+the step stages each png beside its destination and replaces it after the write succeeds.
+use `needs = ["icons-plain"]` on a product that requires the generated icons.
 
 ## icons
 
@@ -26,6 +28,10 @@ drop_alpha = true
 - `overlay`: laid over, scaled to each size. `overlay_sizes` limits it to these edges, every size when left out
 - `drop_alpha`: the default unless `round` is set
 
+senko keeps the master and the generated pngs in `app/icons` and runs `meow build icons-home`
+when the artwork changes. keep the generated names in sync with `CFBundleIconFiles`,
+`CFBundleIcons` and `CFBundleIcons~ipad`. package the pngs at the bundle paths read by ios.
+
 ## launch images
 
 a flat color, with the icon in the middle when one is named.
@@ -40,7 +46,11 @@ icon_round = 0.18
 images = [{ name = "Default@2x.png", width = 320, height = 480, scale = 2 }]
 ```
 
-`icon_points` is the edge in points, times the scale of each image. a screen without a launch image of its size runs the app letterboxed, so list every size the project supports.
+`width`, `height` and `icon_points` are in points. meow multiplies them by `scale` for the
+png. for the 320 × 568 point layout, add `Default-568h@2x.png` with width 320, height 568
+and scale 2. match the names, sizes and orientations to the app's `UILaunchImageFile` and
+`UILaunchImages` entries. keep the legacy `Default*.png` files in the bundle for the old
+launch image lookup. check the png dimensions and plist in the finished ipa or deb.
 
 ## glyphs
 

@@ -11,7 +11,7 @@ meow [-C dir] [-f file] [-V] <command> [args]
 - `build [name]... [-j N] [-v] [--no-cache] [--slice S]...`: build targets, fat outputs, steps and packages. no name builds `default` from the config. `-v` prints every command, `-j` sets the number of jobs, the cpu count when left out
 - `plan [name]... [--slice S]...`: print the commands and what is stale, run nothing
 - `clean [name]...`: remove the `build/` outputs and records of the names
-- `test [name]...`: build and run the host tests, the same as `build test`
+- `test [name]...`: build and run the named host tests. with no names, runs `build test`
 - `why [name]...`: say why each step of the names is stale
 - `compdb [name]...`: write `compile_commands.json` for the compile steps
 
@@ -34,8 +34,8 @@ meow [-C dir] [-f file] [-V] <command> [args]
 ## new and migrate
 
 - `new [TEMPLATE NAME] [--id ID] [--maintainer WHO] [--dir DIR]`: list the templates, or write a project from one, see [new](new.md)
-- `migrate [DIR] [--write [--force]] [--set VAR=VALUE]...`: write a `meow.toml` from a theos project, see [migrate](migrate.md)
-- `plist [--to xml|binary|json] [-o OUT | --in-place] FILE...` and `plist --get PATH FILE`: convert property lists, see [plist](plist.md)
+- `migrate [DIR|PROJECT.xcodeproj] [--target NAME] [--configuration NAME] [--write [--force]] [--set VAR=VALUE]...`: write a `meow.toml` from theos or an xcode ios app, see [migrate](migrate.md)
+- `plist [--to xml|binary|json] [--expand KEY=VALUE]... [-o OUT | --in-place] FILE...` and `plist --get PATH FILE`: convert property lists, see [plist](plist.md)
 
 ## logos
 
@@ -59,4 +59,5 @@ meow runs these itself for `[deb.*]`, `[ipa.*]` and `[dep.*]`, call them by hand
 
 ## exit status
 
-0 on success, 1 on any failure. a failed command prints its label, the command line and its output, and removes the output it was writing.
+meow exits with 0 on success and 1 on error. if a build command fails, meow reports the step,
+command line and captured output.

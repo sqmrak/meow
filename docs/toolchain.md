@@ -41,7 +41,7 @@ armv7 executables link without the default start files, the crt file comes from 
 - arm64: 7.0 and later
 - arm64e: 12.0 and later
 
-a project is refused when `min_ios` leaves a slice no device, or when arc is on below ios 4.0. each slice gets the project minimum raised to the first release of its cpu (arm64 7.0, arm64e 12.0).
+a project is refused when `min_ios` is above the last ios release for a slice, or when arc is on below ios 4.0. each slice gets the project minimum raised to the first release of its cpu (arm64 7.0, arm64e 12.0).
 
 ## armv6
 

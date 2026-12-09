@@ -1,15 +1,13 @@
 # meow
 
 <p align="center">
-  <img src="docs/banner.png" alt="meow">
+  <img src="docs/banner.png" alt="meow desktop with the project navigator, README preview, terminal and a Brighton iOS guest">
 </p>
 
-<p align="center"><b>parallel incremental build tool for legacy ios projects, armv6 to arm64e, one rust binary, no make, no ninja</b></p>
-
-> [!NOTE]
-> meow builds with a toolchain and sdks that are already on the host (theos, or the paths you set). it does not download one.
-
-the project makefiles of the old ios work compile every source in one clang call, run the slices one after another, clean before each release build and do not track headers. meow compiles one object per source per slice, runs the armv7 and arm64 jobs in one pool and rebuilds only what changed.
+meow is a parallel incremental build tool for ios projects. it compiles and caches objects per
+architecture, tracks header and linker inputs, and writes deb and ipa packages. the
+[desktop editor](gui/README.md) uses the same planner and can run an ios 6.1.6 guest through
+[brighton](docs/brighton.md).
 
 ## slices
 
@@ -17,62 +15,31 @@ the project makefiles of the old ios work compile every source in one clang call
 - armv7: ios 3.0 to 10.3.3
 - arm64: ios 7.0 and later
 - arm64e: ios 12.0 and later
-- one `meow.toml` per project, a slice is a compiler and its flags, a target picks the slices it builds
 
-`meow ios` prints which slice runs on which release. a project is refused when `min_ios` leaves a slice no device.
+a slice defines a compiler and flags in `meow.toml`. each target selects its slices.
+run `meow ios` to list releases by architecture. meow rejects a slice whose `min_ios`
+is above its last ios release.
 
 ## hosts
 
 - linux
 - macos
 - android (termux)
-- windows: deb and ipa are written by meow, modes come from the spec
+- windows
 
-see [docs/hosts.md](docs/hosts.md) for what was checked and what differs.
-
-## features
-
-- one object per source per slice, headers tracked through `clang -MMD`, freshness by content hash, a changed mtime with the same bytes stays fresh
-- a shared object cache in `~/.cache/meow`, so a clean tree or a second checkout takes its objects from it
-- link inputs that are not on the command line are tracked too: `-lname` found through `-L`, pieces of `-Wl,a,b`, `@response` files
-- `lipo` of every slice of an executable or an archive, `strip`, `ldid` signing with the signature read back
-- deb and ipa written by meow: gnu tar, gzip data, root ownership, fixed mtime, equal input gives equal bytes. ios before 8 cannot read xz, so only gzip is written
-- release checks on a finished binary: slices, deployment target, signature, linked dylibs, undefined and required symbols
-- steps for what meow does not model (dependency builds, scripts), pinned downloads, host tests with sanitizers, syntax-only compiles against an older sdk
-- icons, launch images, glyphs from svg and single images made by meow itself, no pillow, rsvg or ffmpeg
-- `plan` prints every command and whether it is fresh or stale and runs nothing, `why` says what made a step stale, `compdb` writes `compile_commands.json`
-- `install` copies a deb to a jailbroken device and runs `dpkg -i`
-- `sdk` lists the ios sdks 2.0 to 16.5 and downloads the one you name, pinned by hash or commit
-- `kind = "go"` packages (arm64 and armv7), `.swift` sources and `kind = "rust"` crates (arm64 and armv7) are built and linked into products
-- `new` writes a project from a template, `migrate` turns a theos project into a `meow.toml`, `plist` converts property lists
-- `logos` runs the logos preprocessor on `.x` and `.xm` files, byte for byte the output of the perl one on the test corpus
-
-## against theos
-
-the same tree of [github.com/sqmrak/senko](https://github.com/sqmrak/senko) built two ways on one machine: the old `build_deb.sh` with theos make, and `meow build release`. both run the host tests, the go core tests, the three daemon and app slices, both dylibs, lipo, signing, the release checks and the deb. openssl, quic and mbedtls were already built for both.
-
-| what | theos, build_deb.sh | meow |
-|---|---|---|
-| full build, nothing cached | 632 s | 112 s |
-| clean tree, object cache warm | 632 s | 34 s |
-| one function changed in the daemon | 632 s | 6.5 s |
-| nothing changed | 632 s | 0.05 s |
-
-`build_deb.sh` cleans everything before it builds, so every row is a full build for it. meow compiled everything cold, took the objects from the cache on the clean tree, rebuilt only the changed object, its link, the tests that use it, the checks and the deb after the change, and nothing on the last run.
-
-what the numbers leave out: the old script also ran network probes of the tls roots, which meow dropped, and the deb from meow is about 0.6% larger, because the gzip meow writes is its own deflate and not gnu gzip -9. one run each, no averages.
+see [docs/hosts.md](docs/hosts.md) for build commands and platform differences.
 
 ## build
-
-repo: https://github.com/sqmrak/meow
 
 ```bash
 git clone https://github.com/sqmrak/meow
 cd meow
-cargo build --release
-cargo test
-meow --version
+cargo build --locked --release
+cargo test --locked
+./target/release/meow --version
 ```
+
+the graphical shell is a separate crate in [gui/](gui/README.md). it links the meow library and has its own lockfile.
 
 build with a plain PATH. the theos toolchain shadows the host assembler and breaks cargo linking.
 
@@ -89,24 +56,29 @@ meow test                           # host tests
 meow why app-fat                    # why each stale step is stale
 ```
 
-meow looks for `meow.toml` in the current directory and then in its parents, `-C dir` and `-f file` override that. every path in the file is relative to the directory that holds it. `build` writes under `build/`, the records live in `build/.meow`. `clean` removes only files under `build/`, the dependency caches and release archives stay.
+meow searches the current directory and its parents for `meow.toml`. use `-C dir` to
+change the starting directory or `-f file` to select a manifest. relative paths resolve
+from the manifest directory. build records live in `build/.meow`. `clean` removes
+planned outputs under `build/` and their records.
 
-a fat output, a step, a deb, an ipa and a verify span every slice, `--slice` cannot apply to them.
+use `--slice` with targets that build for individual architectures. request fat outputs,
+steps, packages and verification by name.
 
-## environment
+## toolchain and cache
 
-the toolchain, sdks and cache are found by `meow doctor` and can be set by hand, an environment variable of the same name wins:
+run `meow doctor` to see the tools and sdks meow found. `meow setup` lists the components
+it can install. use the environment overrides in [toolchain](docs/toolchain.md) to select
+existing inputs.
 
-`MEOW_TC MEOW_CLANG MEOW_LDID MEOW_LIPO MEOW_AR MEOW_STRIP MEOW_NM MEOW_SDK_ARMV6 MEOW_SDK_ARMV7 MEOW_SDK_ARM64 MEOW_CRT_ARMV7 MEOW_CACHE_DIR`
-
-otherwise meow looks at `$THEOS/toolchain/<os>/iphone/bin`, the tools directory (`$MEOW_TOOLS`, or the default one that `meow setup` fills) and a PATH directory that holds clang and ldid together. `meow setup all` installs the toolchain, headers, sdks, rust, go and swift. see [docs/toolchain.md](docs/toolchain.md).
-
-`MEOW_CACHE` moves the object cache, `MEOW_CACHE_MAX` caps it in MiB (4096), `MEOW_NO_CACHE=1` skips it.
+`MEOW_CACHE` sets the object cache directory, `MEOW_CACHE_MAX` sets its limit in MiB
+(default 4096), and `MEOW_NO_CACHE=1` skips it. see [cache](docs/cache.md) for what makes
+a build step stale.
 
 ## docs
 
 - [config](docs/config.md): `meow.toml`, variables, include, default
-- [hosts](docs/hosts.md): linux, macos, android and windows, what was checked
+- [brighton](docs/brighton.md): ios guest, package installation and desktop builds
+- [hosts](docs/hosts.md): linux, macos, android and windows builds
 - [toolchain](docs/toolchain.md): slices, toolchain and sdk lookup, ios versions, armv6
 - [targets](docs/targets.md): sources, link kinds, fat outputs, link inputs
 - [projects](docs/projects.md): `[project]`, `[package]`, `[product.*]`
@@ -121,16 +93,10 @@ otherwise meow looks at `$THEOS/toolchain/<os>/iphone/bin`, the tools directory 
 - [go](docs/go.md): go packages as c archives, arm64 and armv7
 - [rust](docs/rust.md): cargo crates linked into products
 - [new](docs/new.md): `meow new`, project templates
-- [migrate](docs/migrate.md): `meow migrate`, a meow.toml from a theos project
+- [migrate](docs/migrate.md): `meow migrate`, a meow.toml from theos or an xcode ios app
 - [plist](docs/plist.md): `meow plist`, xml, binary and json
 - [logos](docs/logos.md): `meow logos`, the logos preprocessor and logify
 - [commands](docs/commands.md): every command and option
-
-## verified
-
-on a real project, [github.com/sqmrak/senko](https://github.com/sqmrak/senko): `meow build release` runs the host tests, the go core tests, the dependency steps, the app, the daemon, the control tool and both injected dylibs for every slice, the packaging and the deb checks. the deb matches the one the old make build gave, file for file, except for the app (its source changed since) and the daemon, which differs only in function order: make sorts the lwip sources by locale, meow by byte. defined symbols, load commands and linked libraries of the daemon match the make build.
-
-`cargo test` runs the host tests on linux. `cargo check --tests` passes for `x86_64-pc-windows-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` and `aarch64-linux-android`, but meow has not been run on those systems. nothing from meow has run on a device, `install` is tested for its arguments only.
 
 ## license
 

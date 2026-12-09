@@ -38,7 +38,7 @@ the c side declares the `#[no_mangle] pub extern "C"` functions of the crate and
 ## limits
 
 - armv7 needs `rust-src` and a network for the first build, the std has dependencies that cargo fetches (`hashbrown`, `gimli` and others). `meow doctor` shows `rust src`. to add it to an official install unpack `rust-src-<version>.tar.xz` from static.rust-lang.org and run its `install.sh --prefix=<the install>`
-- rustc says that the deployment target is below its minimum of 10.0 when `min_ios` is lower, and passes it on. the armv7 std was built for a system older than rust supports and is only as good as the link check: it has not been run on a device
+- rustc says that the deployment target is below its minimum of 10.0 when `min_ios` is lower, and passes it on
 - arm64e has no std from rust and its spec would need the same build-std treatment, it is not done
 - the deployment target is yours to choose, rust may use a symbol the system does not have
 - `meow setup rust` installs rustc, cargo, the std for aarch64-apple-ios and rust-src. `cargo` and a `rustc` with the std for aarch64-apple-ios. meow looks for `$MEOW_TOOLS/rust-official/bin/cargo` and uses the `rustc` next to it, then `cargo` on PATH. `MEOW_CARGO` and `MEOW_RUSTC` name them. `meow doctor` shows both. to add the target to an official install, unpack `rust-std-<version>-aarch64-apple-ios.tar.xz` from static.rust-lang.org and run its `install.sh --prefix=<the install>`
