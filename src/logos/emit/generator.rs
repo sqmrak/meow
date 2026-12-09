@@ -129,8 +129,6 @@ pub struct Gen<'a> {
 }
 
 impl<'a> Gen<'a> {
-    // ---- file level ----
-
     pub fn find_preamble(&self, lines: &[String]) -> bool {
         let base = lines.iter().any(|l| has_include(l, "logos/logos.h"));
         let own = match self.b {
@@ -207,8 +205,6 @@ impl<'a> Gen<'a> {
         )
     }
 
-    // ---- groups ----
-
     pub fn group_declarations(&self, g: usize) -> G {
         let mut out = String::new();
         for &c in &self.m.groups[g].classes {
@@ -244,8 +240,6 @@ impl<'a> Gen<'a> {
         out.push('}');
         Ok(out)
     }
-
-    // ---- classes ----
 
     fn class_var(&self, c: usize) -> String {
         let cl = &self.m.classes[c];
@@ -362,8 +356,6 @@ impl<'a> Gen<'a> {
         }
         Ok(out)
     }
-
-    // ---- methods ----
 
     fn method_symbol(&self, tag: &str, m: &Method) -> String {
         let cl = &self.m.classes[m.class];
@@ -658,8 +650,6 @@ impl<'a> Gen<'a> {
         Ok(build)
     }
 
-    // ---- functions ----
-
     fn function_symbol(&self, tag: &str, f: usize) -> String {
         let func = &self.m.functions[f];
         sigil(&[tag, &self.m.groups[func.group].name, &func.name])
@@ -727,8 +717,6 @@ impl<'a> Gen<'a> {
             Backend::Internal => " /* internal::Function does not implement initializers */;".to_string(),
         }
     }
-
-    // ---- properties ----
 
     fn property_getter_name(&self, p: usize) -> String {
         let prop = &self.m.properties[p];

@@ -115,8 +115,7 @@ impl Store {
     }
 }
 
-// fresh when the command matches and no input changed in content, a touch alone
-// does not rebuild
+// an mtime change alone does not invalidate an output
 pub fn is_fresh(rec: &Record, cmd: &str, outputs: &[String], root: &Path) -> bool {
     if rec.cmd != cmd {
         return false;
@@ -141,7 +140,6 @@ pub fn is_fresh(rec: &Record, cmd: &str, outputs: &[String], root: &Path) -> boo
     true
 }
 
-// the same test as is_fresh, with the reason when it fails
 pub fn why_stale(rec: &Record, cmd: &str, outputs: &[String], root: &Path) -> Option<String> {
     if rec.cmd != cmd {
         return Some("the command line, the environment or the set of globbed inputs changed".to_string());
@@ -168,8 +166,7 @@ pub fn why_stale(rec: &Record, cmd: &str, outputs: &[String], root: &Path) -> Op
     None
 }
 
-// an input newer than the job start may have changed while the tool read it, so no
-// record is written and the next run rebuilds
+// skip the record if an input may have changed while the job was reading it
 pub fn snapshot(paths: &[String], root: &Path, started: SystemTime) -> Result<Option<Vec<Input>>> {
     let started_ns = started
         .duration_since(UNIX_EPOCH)

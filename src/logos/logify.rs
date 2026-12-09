@@ -1,5 +1,4 @@
-//! turns the methods and properties of an objective-c `@interface` into a logos
-//! file that logs every call, the job of `logify.pl`
+//! generates Logos logging hooks from Objective-C interface declarations
 
 use crate::logos::emit::ctype::{format_char, print_arg};
 use crate::logos::emit::generator::declaration_for_type_with_name;

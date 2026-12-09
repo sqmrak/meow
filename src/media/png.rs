@@ -1,14 +1,13 @@
 use crate::image::Image;
 
-// png reading and writing without a library. reading takes what editors and rsvg
-// write: every color type and bit depth, palette and tRNS, no interlacing. writing
-// picks a filter per row and compresses with the in-tree deflate
+// reads non-interlaced PNG with all color types and bit depths, including tRNS
+// the encoder picks a filter per row before deflate
 
 const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 const MAX_SIDE: u32 = 16_384;
 const MAX_PIXELS: u64 = 64 * 1024 * 1024;
 
-// ---- inflate, after puff.c from zlib
+// inflate follows zlib's puff.c
 
 struct Bits<'a> {
     data: &'a [u8],
@@ -230,8 +229,6 @@ fn zlib_decode(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-// ---- decode
-
 fn be32(b: &[u8], at: usize) -> Result<u32, String> {
     Ok(u32::from_be_bytes(b.get(at..at + 4).ok_or("truncated png")?.try_into().unwrap()))
 }
@@ -375,8 +372,6 @@ pub fn decode_png(bytes: &[u8]) -> Result<Image, String> {
     }
     Ok(img)
 }
-
-// ---- encode
 
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
     out.extend_from_slice(&(body.len() as u32).to_be_bytes());

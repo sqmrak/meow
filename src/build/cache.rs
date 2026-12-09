@@ -6,11 +6,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
-// a content addressed object cache shared by every build tree of the user. an entry is
-// keyed by the compile command, the compiler binary and the environment, and holds the
-// object, its depfile and the list of inputs with their hashes. a lookup is a hit only
-// when every recorded input, header included, has the same content now, so a clean tree
-// or a second checkout skips the compiles it has already done
+// the command, compiler binary and environment key the shared object cache
+// reuse requires every recorded input hash to match, including headers from the depfile
 
 const VERSION: &str = "meow-obj 1";
 const MAX_CANDIDATES: usize = 16;
@@ -18,7 +15,7 @@ const DEFAULT_MAX_MIB: u64 = 4096;
 
 pub struct Cache {
     dir: PathBuf,
-    // header hashes by path, mtime and size, so a header read by 500 objects is hashed once
+    // hash a shared header once per path, mtime and size
     memo: Mutex<HashMap<PathBuf, (u128, u64, String)>>,
 }
 
@@ -40,7 +37,6 @@ fn hash_bytes(b: &[u8]) -> String {
 }
 
 impl Cache {
-    // none when MEOW_NO_CACHE is set
     pub fn open() -> Option<Cache> {
         if std::env::var_os("MEOW_NO_CACHE").is_some() {
             return None;
@@ -52,10 +48,9 @@ impl Cache {
         Cache { dir, memo: Mutex::new(HashMap::new()) }
     }
 
-    // compiles with one output and a depfile, without debug info: the object of a -g
-    // build names the directory it was compiled in, which differs between trees
+    // debug objects contain the build directory and cannot be shared across checkouts
     pub fn eligible(n: &Node) -> bool {
-        n.depfile.is_some() && n.outputs.len() == 1 && n.post.is_empty() && n.argv.first().is_some() && !n.argv.iter().any(|a| a.starts_with("-g"))
+        n.depfile.is_some() && n.outputs.len() == 1 && n.post.is_empty() && !n.argv.is_empty() && !n.argv.iter().any(|a| a.starts_with("-g"))
     }
 
     fn key(n: &Node) -> String {
@@ -98,7 +93,6 @@ impl Cache {
         self.dir.join(&key[..2]).join(key)
     }
 
-    // on a hit the object and the depfile are in place and the inputs of the entry come back
     pub fn restore(&self, n: &Node, root: &Path) -> Option<Vec<String>> {
         let key = Self::key(n);
         let base = self.entry_dir(&key);
@@ -154,7 +148,6 @@ impl Cache {
             }
             fs::write(p, bytes).ok()?;
         }
-        // recent entries are tried first and survive the cleanup
         if let Ok(f) = fs::OpenOptions::new().write(true).open(dir.join("manifest")) {
             let _ = f.set_modified(SystemTime::now());
         }
@@ -198,7 +191,6 @@ impl Cache {
         }
     }
 
-    // (entries, bytes)
     pub fn stats(&self) -> (usize, u64) {
         let mut n = 0;
         let mut bytes = 0;

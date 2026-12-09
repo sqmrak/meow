@@ -1,14 +1,14 @@
-// parses the make rule that clang -MMD -MF writes, returns the prerequisites
+// reads prerequisite paths from a clang -MMD depfile
 pub fn parse(text: &str) -> Vec<String> {
     let joined = text.replace("\\\r\n", " ").replace("\\\n", " ");
     let bytes = joined.as_bytes();
-    // the target ends at the first colon that is followed by a blank or the end
+    // skip escaped colons and drive prefixes when looking for the rule separator
     let mut start = None;
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
             b'\\' => i += 2,
-            b':' if i + 1 >= bytes.len() || bytes[i + 1] == b' ' || bytes[i + 1] == b'\n' => {
+            b':' if matches!(bytes.get(i + 1), None | Some(b' ' | b'\n')) => {
                 start = Some(i + 1);
                 break;
             }
