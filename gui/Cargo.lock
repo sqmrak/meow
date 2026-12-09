@@ -1330,7 +1330,7 @@ dependencies = [
 
 [[package]]
 name = "meow"
-version = "2.0.0-stable"
+version = "3.0.0-stable"
 dependencies = [
  "blake3",
  "glob",
@@ -1340,7 +1340,7 @@ dependencies = [
 
 [[package]]
 name = "meow-gui"
-version = "2.0.0-stable"
+version = "3.0.0-stable"
 dependencies = [
  "eframe",
  "image",

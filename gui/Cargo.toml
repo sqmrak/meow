@@ -1,6 +1,6 @@
 [package]
 name = "meow-gui"
-version = "2.0.0-stable"
+version = "3.0.0-stable"
 edition = "2021"
 description = "graphical shell for meow"
 license-file = "../LICENSE"
