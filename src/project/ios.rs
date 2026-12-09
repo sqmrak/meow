@@ -1,6 +1,4 @@
-// which cpu slices run on which ios release. the ranges are the last release the
-// oldest device of that cpu received (armv6: iphone 3g and ipod touch 2g stop at
-// 4.2.1) and the first release that dropped 32-bit apps (ios 11)
+// ios release ranges for each cpu slice
 
 pub type Version = (u32, u32);
 
@@ -10,14 +8,13 @@ pub struct ArchInfo {
     pub first: Version,
     // last release that runs it, none while still supported
     pub last: Option<Version>,
-    pub devices: &'static str,
 }
 
 pub const ARCHS: [ArchInfo; 4] = [
-    ArchInfo { name: "armv6", first: (2, 0), last: Some((4, 2)), devices: "iphone 2g/3g, ipod touch 1g/2g" },
-    ArchInfo { name: "armv7", first: (3, 0), last: Some((10, 3)), devices: "iphone 3gs to 5c, ipod touch 3g to 5g, ipad 1 to 4, ipad mini 1" },
-    ArchInfo { name: "arm64", first: (7, 0), last: None, devices: "iphone 5s and later, ipad air and later" },
-    ArchInfo { name: "arm64e", first: (12, 0), last: None, devices: "a12 and later" },
+    ArchInfo { name: "armv6", first: (2, 0), last: Some((4, 2)) },
+    ArchInfo { name: "armv7", first: (3, 0), last: Some((10, 3)) },
+    ArchInfo { name: "arm64", first: (7, 0), last: None },
+    ArchInfo { name: "arm64e", first: (12, 0), last: None },
 ];
 
 pub fn arch(name: &str) -> Option<&'static ArchInfo> {
@@ -60,7 +57,7 @@ pub fn check_min(arch_name: &str, min: Version) -> Result<(), String> {
     if let Some(last) = a.last {
         if min > last {
             return Err(format!(
-                "{} devices stop at ios {}, min_ios {} leaves no device for the {} slice",
+                "{} support ends at ios {}, min_ios {} excludes the {} slice",
                 a.name,
                 if a.name == "armv6" { "4.2.1".to_string() } else { "10.3.3".to_string() },
                 text(min),

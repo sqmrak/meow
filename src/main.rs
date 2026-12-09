@@ -303,7 +303,7 @@ fn run_ios(args: &[String]) -> Result<()> {
             println!();
             for a in &ios::ARCHS {
                 let last = a.last.map_or("current".to_string(), ios::text);
-                println!("{:<7} ios {} to {}  {}", a.name, ios::text(a.first), last, a.devices);
+                println!("{:<7} ios {} to {}", a.name, ios::text(a.first), last);
             }
             Ok(())
         }
