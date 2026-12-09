@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=meow
+GenericName=Build tool for legacy ios projects
+Comment=parallel incremental build tool for legacy ios projects
+Exec=@BIN@ %f
+Icon=meow
+Terminal=false
+Categories=Development;IDE;
+Keywords=ios;build;meow;
+StartupWMClass=meow
