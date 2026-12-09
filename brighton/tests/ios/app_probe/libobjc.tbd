@@ -1,0 +1,8 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /usr/lib/libobjc.A.dylib
+exports:
+  - archs: [ armv7 ]
+    symbols: [ '_objc_msgSend', '_objc_msgSend_stret', '_objc_msgSendSuper2', '_objc_setProperty_nonatomic', '__objc_empty_cache', '_OBJC_CLASS_$_NSObject', '_OBJC_METACLASS_$_NSObject' ]
+...

@@ -1,0 +1,8 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /usr/lib/libSystem.B.dylib
+exports:
+  - archs: [ armv7 ]
+    symbols: [ _printf, _setvbuf, ___stdoutp, dyld_stub_binder ]
+...

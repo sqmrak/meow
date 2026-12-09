@@ -1,0 +1,22 @@
+lwip, vendored for the brighton guest network
+
+upstream:     https://git.savannah.nongnu.org/git/lwip.git
+release:      lwIP 2.2.1
+tag:          STABLE-2_2_1_RELEASE
+commit:       77dcd25a72509eb83f72b033d219b1d40cd8eb95
+license:      BSD 3-clause, see COPYING
+
+src/core and src/include are unmodified copies of the tag, taken from the
+identical import in ../senko/daemon/third_party/lwip. to verify:
+
+  git clone --depth 1 --branch STABLE-2_2_1_RELEASE \
+      https://git.savannah.nongnu.org/git/lwip.git
+  diff -r lwip/src/core    core/net/lwip/src/core
+  diff -r lwip/src/include core/net/lwip/src/include
+
+left out: src/api (netconn and sockets), src/apps and src/netif drivers.
+brighton drives the stack through the raw api from one thread and attaches
+only the guest serial link.
+
+the configuration is core/net/port/lwipopts.h. nothing in this directory is
+edited locally.

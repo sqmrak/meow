@@ -1,0 +1,6 @@
+module BrightonHost {
+    header "brighton_host_disk.h"
+    header "brighton_host_file.h"
+    header "brighton_host_memory.h"
+    export *
+}

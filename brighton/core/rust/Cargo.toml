@@ -1,0 +1,22 @@
+[package]
+name = "brighton_rs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+# the host unit tests need std, the library that the engine links does not
+std = []
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 1
+
+[profile.dev]
+panic = "abort"

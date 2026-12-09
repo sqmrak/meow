@@ -1,0 +1,4 @@
+module BrightonJIT {
+    header "brighton_jit.h"
+    export *
+}

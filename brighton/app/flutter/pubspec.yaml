@@ -1,0 +1,33 @@
+name: brighton
+description: Flutter host for the Brighton iOS emulator.
+publish_to: none
+version: 1.0.0-canary+2
+
+environment:
+  sdk: ^3.8.0
+
+dependencies:
+  flutter_localizations:
+    sdk: flutter
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  generate: true
+  uses-material-design: true
+  fonts:
+    - family: Rubik
+      fonts:
+        - asset: assets/fonts/Rubik.ttf
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMonoNerdFontMono-Regular.ttf
+  assets:
+    - assets/preparation/
+    - assets/brand/
+    - assets/fonts/OFL-JetBrainsMono.txt
+    - assets/fonts/OFL-Rubik.txt

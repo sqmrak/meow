@@ -1,0 +1,12 @@
+.build/
+build/
+.toolchains/
+__pycache__/
+.swiftpm/
+core/rust/target/
+*.ipsw
+.reference-firmware/
+.signing/
+android/.gradle/
+android/local.properties
+/ios-tools/prebuilt/first_boot_state.plist

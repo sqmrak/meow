@@ -1,0 +1,8 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /System/Library/Frameworks/UIKit.framework/UIKit
+exports:
+  - archs: [ armv7 ]
+    symbols: [ '_UIApplicationMain', '_OBJC_CLASS_$_UIWindow', '_OBJC_METACLASS_$_UIWindow', '_OBJC_CLASS_$_UIScreen', '_OBJC_METACLASS_$_UIScreen', '_OBJC_CLASS_$_UIColor', '_OBJC_METACLASS_$_UIColor', '_OBJC_CLASS_$_UIResponder', '_OBJC_METACLASS_$_UIResponder' ]
+...

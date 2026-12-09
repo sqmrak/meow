@@ -1,0 +1,8 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /System/Library/Frameworks/Foundation.framework/Foundation
+exports:
+  - archs: [ armv7 ]
+    symbols: [ '_OBJC_CLASS_$_NSAutoreleasePool', '_OBJC_METACLASS_$_NSAutoreleasePool' ]
+...

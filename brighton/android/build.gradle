@@ -1,0 +1,53 @@
+plugins { id 'com.android.library' version '8.7.3' }
+
+def checkout = projectDir.parentFile
+def nativeDir = new File(checkout, 'build/android')
+def guestAssets = layout.buildDirectory.dir('generated/guest-assets')
+
+android {
+    namespace 'dev.brighton'
+    compileSdk 35
+    defaultConfig {
+        minSdk 28
+        ndk { abiFilters 'arm64-v8a' }
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+    sourceSets.main.jniLibs.srcDir nativeDir
+    sourceSets.main.assets.srcDir guestAssets
+    packaging.jniLibs {
+        keepDebugSymbols += ['**/*.so']
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'com.github.mwiede:jsch:2.28.7'
+}
+
+tasks.register('checkNativeRuntime') {
+    inputs.dir nativeDir
+    doLast {
+        ['libBrightonCore.so', 'libBrightonAndroid.so'].each { name ->
+            if (!new File(nativeDir, 'arm64-v8a/' + name).isFile()) {
+                throw new GradleException('missing ' + name + '. build the Android core and JNI first')
+            }
+        }
+    }
+}
+
+tasks.register('stageGuestAssets', Exec) {
+    workingDir checkout
+    commandLine 'python3', '-B', 'scripts/stage_app_resources.py', guestAssets.get().asFile
+    inputs.files(fileTree(new File(checkout, 'ios-tools/cydia')),
+        fileTree(new File(checkout, 'ios-tools/prebuilt')),
+        new File(checkout, 'scripts/stage_cydia.py'),
+        new File(checkout, 'scripts/stage_app_resources.py'))
+    outputs.file guestAssets.map { it.file('ios-tools.zip') }
+}
+
+tasks.named('preBuild').configure {
+    dependsOn 'checkNativeRuntime', 'stageGuestAssets'
+}

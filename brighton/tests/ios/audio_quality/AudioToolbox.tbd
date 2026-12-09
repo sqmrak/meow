@@ -1,0 +1,8 @@
+--- !tapi-tbd-v2
+archs: [ armv7 ]
+platform: ios
+install-name: /System/Library/Frameworks/AudioToolbox.framework/AudioToolbox
+exports:
+  - archs: [ armv7 ]
+    symbols: [ _AudioServicesCreateSystemSoundID, _AudioServicesAddSystemSoundCompletion, _AudioServicesPlaySystemSound, _AudioServicesRemoveSystemSoundCompletion, _AudioServicesDisposeSystemSoundID ]
+...

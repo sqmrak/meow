@@ -1,0 +1,29 @@
+pluginManagement {
+    def properties = new Properties()
+    file('local.properties').withInputStream { properties.load(it) }
+    def flutterSdk = properties.getProperty('flutter.sdk')
+    assert flutterSdk != null : 'flutter.sdk is missing from local.properties'
+    includeBuild("${flutterSdk}/packages/flutter_tools/gradle")
+
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+
+    resolutionStrategy.eachPlugin {
+        if (requested.id.id.startsWith('com.android.')) {
+            useModule("com.android.tools.build:gradle:${requested.version}")
+        }
+    }
+}
+
+plugins {
+    id 'dev.flutter.flutter-plugin-loader' version '1.0.0'
+    id 'com.android.application' version '8.7.3' apply false
+    id 'com.android.library' version '8.7.3' apply false
+}
+
+rootProject.name = 'brighton-flutter'
+include ':app', ':runtime'
+project(':runtime').projectDir = file('../../../android')

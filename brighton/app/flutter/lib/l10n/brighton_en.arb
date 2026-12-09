@@ -1,0 +1,251 @@
+{
+  "@@locale": "en",
+  "screenError": "Could not display the screen",
+  "statusError": "Could not get iOS status.",
+  "prepareDiskAgain": "Prepare the disk again?",
+  "replaceIos": "The current iOS installation will be replaced.",
+  "cancel": "Cancel",
+  "replace": "Replace",
+  "downloadFirmware": "Downloading firmware",
+  "verifyArchive": "Verifying archive",
+  "extractFiles": "Extracting files",
+  "prepareDisk": "Preparing disk",
+  "busy": "Operation in progress",
+  "iosRunning": "iOS is running",
+  "diskOpen": "Disk is open",
+  "connecting": "Connecting",
+  "iosPreparation": "iOS setup",
+  "start": "Start",
+  "stop": "Stop",
+  "fullscreen": "Full screen",
+  "terminal": "Terminal",
+  "settings": "Settings",
+  "more": "More options",
+  "about": "About",
+  "journal": "Logs",
+  "iosScreen": "iOS screen",
+  "desktopCpuHint": "100% means one logical CPU is fully used",
+  "desktopPerformanceWindow": "Last 20 seconds",
+  "desktopMinimize": "Minimize",
+  "desktopMaximize": "Maximize or restore",
+  "desktopRuntimeDirectory": "Brighton runtime directory",
+  "desktopGuestDirectory": "Prepared iOS directory",
+  "desktopManagedHint": "Brighton downloads the firmware, prepares the disk and starts iOS. The next launch uses the saved disk.",
+  "desktopCustomHint": "Boot the prepared disk selected in Settings.",
+  "homeButton": "Home",
+  "sleepButton": "Sleep",
+  "volumeUp": "Volume up",
+  "volumeDown": "Volume down",
+  "iosInstallation": "Install iOS",
+  "installationHint": "Choose the Apple firmware, disk size, and add-ons",
+  "@preparationStep": {
+    "placeholders": {
+      "step": {
+        "type": "Object"
+      },
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "preparationStep": "{step} of 4 · {name}",
+  "cancelPreparation": "Cancel setup",
+  "prepareIos": "Set up iOS",
+  "guestCpuSpeed": "Guest CPU speed",
+  "@cpuSpeedValue": {
+    "placeholders": {
+      "current": {
+        "type": "Object"
+      },
+      "target": {
+        "type": "Object"
+      }
+    }
+  },
+  "cpuSpeedValue": "{current} of {target} MIPS",
+  "operationProgress": "Operation progress",
+  "inProgress": "In progress",
+  "refreshJournal": "Refresh logs",
+  "journalReadError": "Could not read the logs.",
+  "journalEmpty": "No logs yet.",
+  "terminalUnavailable": "Terminal unavailable",
+  "terminalError": "Terminal error",
+  "sshKeyChanged": "The guest iOS host key has changed",
+  "sshKeyResetHint": "Reset the saved key if you prepared or replaced the iOS disk.",
+  "resetKey": "Reset key",
+  "rootPassword": "iOS root password",
+  "connect": "Connect",
+  "iosTerminal": "iOS terminal",
+  "disconnect": "Disconnect",
+  "sshConnected": "SSH connected",
+  "sshConnecting": "Connecting via SSH",
+  "sshDisconnected": "SSH disconnected",
+  "iosConnection": "iOS connection",
+  "terminalInput": "Terminal input",
+  "send": "Send",
+  "cydiaDescription": "Installs Cydia for package management.",
+  "rootCertificates": "Root certificates",
+  "rootCertificatesDescription": "Adds trusted ISRG and DigiCert roots.",
+  "internetAndTime": "Internet and time",
+  "internetAndTimeDescription": "Configures guest networking and syncs its clock with Android.",
+  "fastBoot": "Fast boot",
+  "fastBootDescription": "Speeds up iOS startup.",
+  "iosLists": "iOS lists",
+  "iosListsDescription": "Optimizes resources for iOS lists and screens.",
+  "settingsReadError": "Could not read settings",
+  "operationError": "The operation failed",
+  "confirm": "Confirm",
+  "diskSize": "Disk size",
+  "@gibibytes": {
+    "placeholders": {
+      "size": {
+        "type": "Object"
+      }
+    }
+  },
+  "gibibytes": "{size} GiB",
+  "resizeDisk": "Resize the disk?",
+  "@newDiskSize": {
+    "placeholders": {
+      "size": {
+        "type": "Object"
+      }
+    }
+  },
+  "newDiskSize": "New size is {size} GiB.",
+  "prepareIosAgain": "Set up iOS again?",
+  "replaceInstallation": "The current installation will be replaced.",
+  "enableLanSsh": "Allow SSH on the local network?",
+  "enableLanSshHint": "Devices on this network will be able to access the guest iOS SSH server.",
+  "save": "Save",
+  "sshPort": "SSH port",
+  "invalidSshPort": "Enter a port from 1 to 65535",
+  "retry": "Retry",
+  "loadingSettings": "Loading settings",
+  "deviceAndDisk": "Device and disk",
+  "preparationOptions": "iOS version, disk size, and add-ons",
+  "currentDiskSize": "Current disk size",
+  "@mebibytes": {
+    "placeholders": {
+      "size": {
+        "type": "Object"
+      }
+    }
+  },
+  "mebibytes": "{size} MiB",
+  "diskNotPrepared": "Disk has not been prepared",
+  "importDevice": "Import device",
+  "restorePreviousDisk": "Switch to the previous disk",
+  "swapDisks": "Swap disks?",
+  "preserveBothDisks": "Data on both disks will be kept.",
+  "deletePreviousDisk": "Delete previous disk",
+  "confirmDeletePreviousDisk": "Delete the previous disk?",
+  "permanentDeletion": "The data will be permanently deleted.",
+  "deleteCurrentDisk": "Delete current disk",
+  "confirmDeleteCurrentDisk": "Delete the current disk?",
+  "appsAndFiles": "Apps and files",
+  "installingFiles": "Installing packages",
+  "installIpa": "Install .ipa",
+  "addDeb": "Add .deb",
+  "addPhotos": "Add photos",
+  "addFiles": "Add files",
+  "installedApps": "Installed apps",
+  "terminalAndSsh": "Terminal and SSH",
+  "terminalFont": "Terminal font size",
+  "@points": {
+    "placeholders": {
+      "size": {
+        "type": "Object"
+      }
+    }
+  },
+  "points": "{size} pt",
+  "sshAccess": "SSH access",
+  "applyNextStart": "Applies the next time iOS starts",
+  "lanAccess": "Local network access",
+  "lanAccessHint": "Allows other devices to access the guest iOS SSH server",
+  "display": "Display",
+  "lightTheme": "Light theme",
+  "appLanguage": "Language",
+  "systemLanguage": "System language",
+  "frameScale": "Frame scale",
+  "reduceMotion": "Reduce motion",
+  "reduceMotionHint": "Reduce movement when opening screens",
+  "fullscreenOnStart": "Full screen on startup",
+  "diagnostics": "Developer settings",
+  "collectReport": "Collect a performance report",
+  "reportSavedOnStop": "The report is saved after iOS stops",
+  "deviceFiles": "Device files",
+  "machKernel": "Mach-O kernel",
+  "diskImage": "Working disk image",
+  "deviceArchive": "Complete device (.zip)",
+  "replaceDeviceFiles": "Replace device files?",
+  "importDeviceHint": "Importing may replace part of the current iOS installation.",
+  "noApps": "No apps installed",
+  "deleteApp": "Delete app",
+  "@confirmDeleteApp": {
+    "placeholders": {
+      "name": {
+        "type": "Object"
+      }
+    }
+  },
+  "confirmDeleteApp": "Delete “{name}”?",
+  "deleteAppHint": "The app and its files will be deleted.",
+  "diskUnavailable": "Disk unavailable",
+  "device": "Device",
+  "addonsAndPatches": "Add-ons and patches",
+  "@addonsEnabled": {
+    "placeholders": {
+      "count": {
+        "type": "Object"
+      }
+    }
+  },
+  "addonsEnabled": "Enabled: {count}",
+  "githubError": "Could not open GitHub",
+  "telegramError": "Could not open t.me/sqmrakdev",
+  "aboutDescription": "Legacy iOS emulation with accelerated OpenGL ES",
+  "aboutGuest": "Guest system",
+  "aboutFeatures": "Inside Brighton",
+  "aboutGraphics": "Guest graphics rendered by the host GPU",
+  "aboutSsh": "Terminal access to the guest",
+  "aboutCpu": "CPU",
+  "aboutTranslation": "Dynamic translation of ARMv7 instructions",
+  "aboutDisk": "Guest disk saved between runs",
+  "guestArchitecture": "Guest architecture",
+  "guestSystems": "Guest systems",
+  "linkCopied": "Link copied",
+  "showPerformance": "Show live performance",
+  "preferencesSaveError": "Could not save Brighton preferences",
+  "developer": "Developer",
+  "buttonUnavailable": "iOS button unavailable",
+  "hostCpu": "Host CPU",
+  "exitFullscreen": "Exit full screen",
+  "@cpuSpeedTarget": {
+    "placeholders": {
+      "target": {
+        "type": "Object"
+      }
+    }
+  },
+  "cpuSpeedTarget": "Target: {target} MIPS",
+  "deviceStarted": "Device started",
+  "deviceRunning": "Device is running",
+  "deviceTree": "Device tree",
+  "deviceProfiles": "Device profiles",
+  "defaultProfile": "Default profile",
+  "newProfile": "New profile",
+  "renameProfile": "Rename profile",
+  "profileName": "Profile name",
+  "profileNameRequired": "Enter a profile name",
+  "diskCapacity": "{size} GiB",
+  "@diskCapacity": {
+    "placeholders": {
+      "size": {
+        "type": "double",
+        "format": "decimalPattern"
+      }
+    }
+  }
+}

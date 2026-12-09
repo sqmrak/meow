@@ -1,0 +1,4 @@
+module BrightonNet {
+    header "brighton_net.h"
+    export *
+}

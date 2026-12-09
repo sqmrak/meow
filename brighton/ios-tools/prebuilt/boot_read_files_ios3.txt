@@ -1,0 +1,26 @@
+# Files the ios reads while booting, which the root filesystem stores
+# uncompressed (see RootFilesystemRecipe). Measured on the 7C145 firmware by
+# logging the kernel's decmpfs reads over a boot to the lock screen.
+/Applications/Calculator.app/English.lproj/InfoPlist.strings
+/Applications/DemoApp.app/English.lproj/InfoPlist.strings
+/Applications/Maps.app/English.lproj/InfoPlist.strings
+/Applications/MobileCal.app/English.lproj/InfoPlist.strings
+/Applications/MobileMusicPlayer.app/English.lproj/Localizable.strings
+/Applications/MobileMusicPlayer.app/English.lproj/UIRoleDisplayNames.strings
+/Applications/MobileSafari.app/English.lproj/InfoPlist.strings
+/Applications/MobileSlideShow.app/English.lproj/InfoPlist.strings
+/Applications/MobileSlideShow.app/English.lproj/UIRoleDisplayNames.strings
+/Applications/MobileStore.app/English.lproj/InfoPlist.strings
+/Applications/Nike.app/English.lproj/InfoPlist.strings
+/Applications/Stocks.app/English.lproj/InfoPlist.strings
+/Applications/VoiceMemos.app/English.lproj/InfoPlist.strings
+/Applications/Weather.app/English.lproj/InfoPlist.strings
+/Applications/YouTube.app/English.lproj/InfoPlist.strings
+/Library/Audio/Plug-Ins/HAL/VirtualAudio.plugin/English.lproj/Localizable.strings
+/System/Library/CoreServices/SpringBoard.app/English.lproj/LocalizedApplicationNames.strings
+/System/Library/CoreServices/SpringBoard.app/English.lproj/SpringBoard.strings
+/System/Library/PrivateFrameworks/AccountSettings.framework/English.lproj/DeviceLocalAccount.strings
+/System/Library/PrivateFrameworks/ManagedConfiguration.framework/English.lproj/Errors.strings
+/System/Library/PrivateFrameworks/MusicLibrary.framework/English.lproj/MLLocalizable.strings
+/System/Library/PrivateFrameworks/MusicLibrary.framework/English.lproj/MLSections.plist
+/System/Library/PrivateFrameworks/WebKit.framework/English.lproj/Localizable.strings
