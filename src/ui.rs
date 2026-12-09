@@ -1,3 +1,4 @@
+use crate::sched::Observer;
 use std::io::{IsTerminal, Write};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -331,6 +332,39 @@ impl Ui {
         }
         let _ = w.write_all(lines.join("\n").as_bytes());
         s.drawn = lines.len();
+    }
+}
+
+impl Observer for Ui {
+    fn start(&self, id: usize, label: &str) {
+        Ui::start(self, id, label)
+    }
+    fn finish(&self, id: usize, ran: bool) {
+        Ui::finish(self, id, ran)
+    }
+    fn abort_step(&self, id: usize) {
+        Ui::abort_step(self, id)
+    }
+    fn line(&self, text: &str) {
+        Ui::line(self, text)
+    }
+    fn block(&self, label: &str, text: &str) {
+        Ui::block(self, label, text)
+    }
+    fn fail_block(&self, label: &str, command: &str, text: &str) {
+        Ui::fail_block(self, label, command, text)
+    }
+    fn command(&self, command: &str) {
+        Ui::command(self, command)
+    }
+    fn summary(&self, built: usize, fresh: usize, cached: usize) {
+        Ui::summary(self, built, fresh, cached)
+    }
+    fn animate(&self) {
+        Ui::animate(self)
+    }
+    fn stop(&self) {
+        Ui::stop(self)
     }
 }
 

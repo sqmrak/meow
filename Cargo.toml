@@ -5,6 +5,14 @@ edition = "2021"
 description = "parallel incremental build tool for the legacy ios projects"
 license-file = "LICENSE"
 
+[lib]
+name = "meow"
+path = "src/lib.rs"
+
+[[bin]]
+name = "meow"
+path = "src/main.rs"
+
 [dependencies]
 blake3 = { version = "1", features = ["pure"] }
 glob = "0.3"

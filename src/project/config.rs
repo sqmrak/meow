@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
 pub struct Error(pub String);
@@ -519,6 +519,20 @@ pub const UPDATE_HINT: &str = "meow.toml may be out of date or written for a new
 
 fn unreadable(path: &Path, e: impl std::fmt::Display) -> Error {
     Error(format!("{}: {}\n{}", path.display(), e, UPDATE_HINT))
+}
+
+// the nearest file of this name in start or a parent directory
+pub fn find_config(start: &Path, file: &str) -> Result<PathBuf> {
+    let mut dir = start.to_path_buf();
+    loop {
+        let cand = dir.join(file);
+        if cand.is_file() {
+            return Ok(cand);
+        }
+        if !dir.pop() {
+            return err(format!("no {} in {} or any parent", file, start.display()));
+        }
+    }
 }
 
 pub fn load(path: &Path) -> Result<Config> {

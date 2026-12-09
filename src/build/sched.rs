@@ -16,6 +16,26 @@ pub struct Options {
     pub cache: Option<Cache>,
 }
 
+pub trait Observer: Sync {
+    fn start(&self, id: usize, label: &str);
+    // ran is false for a step that was already fresh
+    fn finish(&self, id: usize, ran: bool);
+    fn abort_step(&self, id: usize);
+    fn line(&self, text: &str);
+    // output of a command that succeeded, usually compiler warnings
+    fn block(&self, label: &str, text: &str);
+    fn fail_block(&self, label: &str, command: &str, text: &str);
+    fn command(&self, command: &str);
+    fn summary(&self, built: usize, fresh: usize, cached: usize);
+    // the terminal redraws until stop, gui observers receive events
+    fn animate(&self) {}
+    fn stop(&self) {}
+    // cancellation leaves running commands to finish writing their outputs
+    fn cancelled(&self) -> bool {
+        false
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Summary {
     pub built: usize,
@@ -24,8 +44,6 @@ pub struct Summary {
     pub cached: usize,
 }
 
-// existing files that match the node's input globs, relative to the root when they
-// are inside it
 fn resolve_inputs(n: &Node, root: &Path) -> Vec<String> {
     let mut out = BTreeSet::new();
     for pat in &n.input_globs {
@@ -44,8 +62,7 @@ fn resolve_inputs(n: &Node, root: &Path) -> Vec<String> {
     out.into_iter().collect()
 }
 
-// the hash covers the commands, the environment and the set of glob inputs, so a
-// new matching file makes the node stale before any content is compared
+// include glob matches so adding or removing an input invalidates the record
 fn full_cmd(n: &Node, root: &Path) -> String {
     let mut all: Vec<Vec<String>> = vec![n.argv.clone()];
     all.extend(n.post.iter().cloned());
@@ -55,8 +72,7 @@ fn full_cmd(n: &Node, root: &Path) -> String {
     state::cmd_hash(&refs)
 }
 
-// a node is fresh when its record matches, so the answer for a stale dependency is
-// already no, the caller passes that through
+// callers check dependency freshness before checking this record
 pub fn node_fresh(n: &Node, store: &Store, root: &Path) -> bool {
     if n.bootstrap {
         return n.outputs.iter().all(|o| root.join(o).is_file());
@@ -67,7 +83,6 @@ pub fn node_fresh(n: &Node, store: &Store, root: &Path) -> bool {
     state::is_fresh(&rec, &full_cmd(n, root), &n.outputs, root)
 }
 
-// the first reason a node is stale, for `meow why`
 pub fn why(plan: &Plan, i: usize, fresh: &[bool], store: &Store) -> String {
     let n = &plan.nodes[i];
     if let Some(&d) = n.deps.iter().find(|&&d| !fresh[d]) {
@@ -82,6 +97,25 @@ pub fn why(plan: &Plan, i: usize, fresh: &[bool], store: &Store) -> String {
         return "never built here, or its record was removed".to_string();
     };
     state::why_stale(&rec, &full_cmd(n, root), &n.outputs, root).unwrap_or_else(|| "fresh".to_string())
+}
+
+// dependency caches and release archives live outside build/ and stay
+pub fn clean(plan: &Plan, store: &Store) -> Result<()> {
+    let build_dir = plan.root.join("build");
+    for n in &plan.nodes {
+        for o in n.outputs.iter().chain(n.depfile.iter()) {
+            if !plan.root.join(o).starts_with(&build_dir) {
+                continue;
+            }
+            match std::fs::remove_file(plan.root.join(o)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return err(format!("{}: {}", o, e)),
+            }
+        }
+        store.forget(&n.outputs[0]);
+    }
+    Ok(())
 }
 
 pub fn fresh_map(plan: &Plan, store: &Store) -> Vec<bool> {
@@ -109,16 +143,14 @@ fn output_text(out: &std::process::Output) -> String {
     text.trim_end().to_string()
 }
 
-fn show_output(ui: &Ui, label: &str, out: &std::process::Output) {
+fn show_output(ui: &dyn Observer, label: &str, out: &std::process::Output) {
     let text = output_text(out);
     if !text.trim().is_empty() {
         ui.block(label, &text);
     }
 }
 
-// files a linker reads without a bare path on the command line: -lname found through
-// -L, pieces of -Wl,a,b (force_load, filelist, exported symbols) and @response files.
-// without them a changed prebuilt archive would not relink the target
+// track indirect linker inputs so a changed archive or response file triggers a relink
 fn hidden_link_inputs(argv: &[String], outputs: &[String], root: &Path) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     let mut dirs: Vec<String> = Vec::new();
@@ -153,7 +185,7 @@ fn hidden_link_inputs(argv: &[String], outputs: &[String], root: &Path) -> BTree
     found
 }
 
-fn execute(n: &Node, store: &Store, root: &Path, verbose: bool, ui: &Ui, cache: Option<&Cache>) -> Result<bool> {
+fn execute(n: &Node, store: &Store, root: &Path, verbose: bool, ui: &dyn Observer, cache: Option<&Cache>) -> Result<bool> {
     for o in &n.outputs {
         let p = root.join(o);
         if !n.keep && p.exists() {
@@ -258,6 +290,10 @@ struct Shared {
 }
 
 pub fn run(plan: &Plan, store: &Store, opts: &Options) -> Result<Summary> {
+    run_with(plan, store, opts, &Ui::new(plan.nodes.len()))
+}
+
+pub fn run_with(plan: &Plan, store: &Store, opts: &Options, ui: &dyn Observer) -> Result<Summary> {
     let n = plan.nodes.len();
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut waiting = vec![0usize; n];
@@ -278,7 +314,6 @@ pub fn run(plan: &Plan, store: &Store, opts: &Options) -> Result<Summary> {
     });
     let cv = Condvar::new();
     let jobs = opts.jobs.max(1).min(n.max(1));
-    let ui = Ui::new(n);
 
     std::thread::scope(|scope| {
         scope.spawn(|| ui.animate());
@@ -287,6 +322,9 @@ pub fn run(plan: &Plan, store: &Store, opts: &Options) -> Result<Summary> {
                 let id = {
                     let mut s = shared.lock().unwrap();
                     loop {
+                        if s.failed.is_none() && ui.cancelled() {
+                            s.failed = Some("build stopped".to_string());
+                        }
                         if s.failed.is_some() && s.running == 0 {
                             cv.notify_all();
                             return;
@@ -309,7 +347,7 @@ pub fn run(plan: &Plan, store: &Store, opts: &Options) -> Result<Summary> {
                     Ok(None)
                 } else {
                     ui.start(id, &node.label);
-                    let r = execute(node, store, &plan.root, opts.verbose, &ui, opts.cache.as_ref());
+                    let r = execute(node, store, &plan.root, opts.verbose, ui, opts.cache.as_ref());
                     if r.is_err() {
                         ui.abort_step(id);
                     }
@@ -389,9 +427,9 @@ mod tests {
         assert_eq!(got, want);
         std::fs::remove_dir_all(&d).unwrap();
     }
-    
+
     fn sh(script: &str) -> Vec<String> {
-        vec!["/bin/sh".into(), "-c".into(), script.into()]
+        vec!["sh".into(), "-c".into(), script.into()]
     }
 
     fn node(label: &str, script: &str, out: &str, deps: Vec<usize>) -> Node {
@@ -514,7 +552,7 @@ mod tests {
         let counter = shared.join("compiles");
         let script = shared.join("cc.sh");
         // a compiler that counts its runs and writes an object and a depfile
-        std::fs::write(&script, format!("#!/bin/sh\necho run >> {}\ncat src/a.c inc.h > \"$6\"\nprintf '%s: src/a.c inc.h\\n' \"$6\" > \"$2\"\n", counter.display())).unwrap();
+        std::fs::write(&script, "echo run >> \"$MEOW_TEST_COUNTER\"\ncat src/a.c inc.h > \"$6\"\nprintf '%s: src/a.c inc.h\\n' \"$6\" > \"$2\"\n").unwrap();
         let old = SystemTime::now() - std::time::Duration::from_secs(300);
         let tree = |tag: &str, header: &str| {
             let root = tmp(tag);
@@ -526,7 +564,8 @@ mod tests {
             }
             let node = Node {
                 label: "cc a".into(),
-                argv: ["/bin/sh", script.to_str().unwrap(), "-MF", "build/a.o.d", "-c", "src/a.c", "-o", "build/a.o"].iter().map(|s| s.to_string()).collect(),
+                argv: ["sh", script.to_str().unwrap(), "-MF", "build/a.o.d", "-c", "src/a.c", "-o", "build/a.o"].iter().map(|s| s.to_string()).collect(),
+                env: vec![("MEOW_TEST_COUNTER".into(), counter.to_str().unwrap().into())],
                 outputs: vec!["build/a.o".into()],
                 depfile: Some("build/a.o.d".into()),
                 ..Default::default()
@@ -586,6 +625,126 @@ mod tests {
         n.outputs.pop();
         n.depfile = None;
         assert!(!Cache::eligible(&n));
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        events: Mutex<Vec<String>>,
+        stop_on_start: bool,
+        stopped: std::sync::atomic::AtomicBool,
+    }
+
+    impl Recorder {
+        fn push(&self, e: String) {
+            self.events.lock().unwrap().push(e);
+        }
+        fn list(&self) -> Vec<String> {
+            self.events.lock().unwrap().clone()
+        }
+    }
+
+    impl Observer for Recorder {
+        fn start(&self, _id: usize, label: &str) {
+            self.push(format!("start {}", label));
+            if self.stop_on_start {
+                self.stopped.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        fn finish(&self, _id: usize, ran: bool) {
+            self.push(format!("finish {}", ran));
+        }
+        fn abort_step(&self, id: usize) {
+            self.push(format!("abort {}", id));
+        }
+        fn line(&self, text: &str) {
+            self.push(format!("line {}", text));
+        }
+        fn block(&self, label: &str, text: &str) {
+            self.push(format!("block {}: {}", label, text));
+        }
+        fn fail_block(&self, label: &str, _command: &str, text: &str) {
+            self.push(format!("fail {}: {}", label, text));
+        }
+        fn command(&self, command: &str) {
+            self.push(format!("command {}", command));
+        }
+        fn summary(&self, built: usize, fresh: usize, cached: usize) {
+            self.push(format!("summary {} {} {}", built, fresh, cached));
+        }
+        fn cancelled(&self) -> bool {
+            self.stopped.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn an_observer_sees_output_failures_and_the_summary() {
+        let root = tmp("observer");
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        let nodes = vec![node("warn", "echo careful >&2; echo x > out/w", "out/w", vec![])];
+        let plan = Plan { root: root.clone(), nodes };
+        let store = Store::new(root.join("db"));
+        let opts = Options { jobs: 1, verbose: true, cache: None };
+        let rec = Recorder::default();
+        run_with(&plan, &store, &opts, &rec).unwrap();
+        let got = rec.list();
+        assert_eq!(got.len(), 5, "{:?}", got);
+        assert_eq!(got[0], "start warn");
+        assert!(got[1].starts_with("command "), "{:?}", got);
+        assert_eq!(got[2], "block warn: careful");
+        assert_eq!(&got[3..], ["finish true", "summary 1 0 0"]);
+
+        // everything is fresh now, so no step starts
+        let rec = Recorder::default();
+        run_with(&plan, &store, &opts, &rec).unwrap();
+        assert_eq!(rec.list(), ["finish false", "summary 0 1 0"]);
+
+        let bad = Plan { root: root.clone(), nodes: vec![node("bad", "echo boom >&2; exit 3", "out/bad", vec![])] };
+        let rec = Recorder::default();
+        assert!(run_with(&bad, &store, &opts, &rec).is_err());
+        let got = rec.list();
+        assert!(got.iter().any(|e| e == "fail bad: boom"), "{:?}", got);
+        assert!(got.iter().any(|e| e.starts_with("abort ")), "{:?}", got);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_cancelled_build_finishes_the_running_step_and_starts_no_other() {
+        let root = tmp("cancel");
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        let nodes = vec![
+            node("first", "echo a > out/a", "out/a", vec![]),
+            node("second", "echo b > out/b", "out/b", vec![0]),
+        ];
+        let plan = Plan { root: root.clone(), nodes };
+        let store = Store::new(root.join("db"));
+        let rec = Recorder { stop_on_start: true, ..Default::default() };
+        let e = run_with(&plan, &store, &Options { jobs: 1, verbose: false, cache: None }, &rec).unwrap_err();
+        assert_eq!(e.0, "build stopped");
+        assert!(root.join("out/a").is_file(), "the running step is not killed");
+        assert!(!root.join("out/b").exists());
+        assert!(!rec.list().iter().any(|e| e == "start second"), "{:?}", rec.list());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn clean_removes_build_outputs_and_keeps_the_rest() {
+        let root = tmp("clean");
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        std::fs::create_dir_all(root.join("deps")).unwrap();
+        let nodes = vec![
+            node("made", "echo a > build/a", "build/a", vec![]),
+            node("dep", "echo d > deps/d", "deps/d", vec![]),
+        ];
+        let plan = Plan { root: root.clone(), nodes };
+        let store = Store::new(root.join("db"));
+        run(&plan, &store, &Options { jobs: 1, verbose: false, cache: None }).unwrap();
+        clean(&plan, &store).unwrap();
+        assert!(!root.join("build/a").exists());
+        assert!(root.join("deps/d").is_file(), "outputs outside build/ stay");
+        assert_eq!(fresh_map(&plan, &store), [false, false]);
+        // a second clean has nothing left to remove
+        clean(&plan, &store).unwrap();
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

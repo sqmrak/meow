@@ -1,27 +1,12 @@
-mod build;
-mod logos;
-mod media;
-mod migrate;
-mod package;
-mod plist;
-mod project;
-mod tools;
-mod ui;
-
-use build::{cache, depfile, plan, sched, state};
-use media::{image, imgjob, png, svg};
-use package::{deflate, md5, pack, sha, tar, zip};
-use project::{config, ios, kinds, new};
-use tools::{fetch, install, macho, sdkget, sdkthin, setup, toolchain};
-
-use config::{err, Error, Result};
+use meow::config::{self, err, find_config, Error, Result};
+use meow::{cache, fetch, imgjob, install, ios, kinds, logos, macho, migrate, new, pack, plan, plist, sched, sdkget, sdkthin, setup, state, toolchain, ui};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const USAGE: &str = "usage: meow [-C dir] [-f file] [-V] <command> [args]
 
 commands:
-  build [name]... [-j N] [-v] [--no-cache] [--slice S]...   build targets, fat outputs or steps,
+  build [name]... [-j N] [-v] [--no-cache] [--slice S]...   build targets, fat outputs, steps or packages,
                                                no name builds `default` from the config
   plan  [name]... [--slice S]...               print the commands and what is stale
   clean [name]...                              remove build/ outputs and records of the names
@@ -38,7 +23,7 @@ commands:
                                                release checks on a binary, meow runs this for [verify.*]
   why [name]...                                say why each step of the names is stale
   compdb [name]...                             write compile_commands.json for the compile steps
-  test [name]...                               build and run the host tests, same as `build test`
+  test [name]...                               build and run host tests, defaults to `build test`
   cache [stats|gc|clear]                       the shared object cache, `build --no-cache` or MEOW_NO_CACHE=1 skips it
   install --host H [--user root] [--port 22] [--password-env VAR] [--legacy] F.deb
                                                copy a deb to a device and run dpkg -i, the password comes from VAR
@@ -113,22 +98,8 @@ fn parse_args(args: Vec<String>) -> Result<Cli> {
     Ok(cli)
 }
 
-fn find_config(start: &Path, file: &str) -> Result<PathBuf> {
-    let mut dir = start.to_path_buf();
-    loop {
-        let cand = dir.join(file);
-        if cand.is_file() {
-            return Ok(cand);
-        }
-        if !dir.pop() {
-            return err(format!("no {} in {} or any parent", file, start.display()));
-        }
-    }
-}
-
 const HEADER: &str = "# make everything outperform without waiting\n# by sqmrak :3\n\n";
 
-// a host build of src/*.c, the smallest config that loads and builds
 fn run_init(dir: &Path, file: &str) -> Result<()> {
     let path = dir.join(file);
     if path.exists() {
@@ -504,24 +475,7 @@ fn run() -> Result<()> {
                     eprintln!("wrote {} ({} entries)", path.display(), entries.len());
                     Ok(())
                 }
-                "clean" => {
-                    // dependency caches and release archives live outside build/ and stay
-                    let build_dir = root.join("build");
-                    for n in &plan.nodes {
-                        for o in n.outputs.iter().chain(n.depfile.iter()) {
-                            if !root.join(o).starts_with(&build_dir) {
-                                continue;
-                            }
-                            match std::fs::remove_file(root.join(o)) {
-                                Ok(()) => {}
-                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                                Err(e) => return err(format!("{}: {}", o, e)),
-                            }
-                        }
-                        store.forget(&n.outputs[0]);
-                    }
-                    Ok(())
-                }
+                "clean" => sched::clean(&plan, &store),
                 _ => {
                     let jobs = cli.jobs.unwrap_or_else(|| {
                         std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1)
