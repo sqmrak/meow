@@ -1,0 +1,3 @@
+[target.'cfg(all(target_os = "linux", target_env = "musl"))']
+# a static musl executable cannot load the desktop opengl and window system drivers
+rustflags = ["-C", "target-feature=-crt-static", "-C", "link-self-contained=no"]

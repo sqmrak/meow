@@ -1,0 +1,25 @@
+[package]
+name = "meow-gui"
+version = "2.0.0-stable"
+edition = "2021"
+description = "graphical shell for meow"
+license-file = "../LICENSE"
+
+[workspace]
+
+[[bin]]
+name = "meow"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "wayland", "x11", "clipboard"] }
+meow = { path = ".." }
+rfd = "0.18"
+portable-pty = "0.9.0"
+vt100 = "0.18.1"
+# pictures in the viewer: the formats a project keeps in its resources
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+# the markdown view of a readme
+pulldown-cmark = { version = "0.13", default-features = false }
+# svg pictures of a readme: the badges of a forge are svg with text in them
+resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts"] }
