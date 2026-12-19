@@ -161,7 +161,9 @@ impl<'a> Project<'a> {
     }
 
     fn local_path(&self, path: &Path) -> Result<String, String> {
-        if path.is_absolute() || path.to_string_lossy().contains(['$', '\\']) {
+        // Joining PBX groups introduces native separators on Windows.
+        let text = path.to_string_lossy();
+        if path.is_absolute() || text.contains('$') || (!cfg!(windows) && text.contains('\\')) {
             return Err(format!("unsupported project path {}", path.display()));
         }
         let resolved = self
@@ -173,23 +175,25 @@ impl<'a> Project<'a> {
             .strip_prefix(self.root)
             .map_err(|_| format!("{} is outside the project directory", path.display()))?;
         // keep the project spelling for a file or folder linked inside the project
-        let mut clean = PathBuf::new();
-        for part in path.components() {
-            match part {
-                std::path::Component::Normal(p) => clean.push(p),
-                std::path::Component::CurDir => (),
-                _ => {
-                    return relative
-                        .to_str()
-                        .map(str::to_string)
-                        .ok_or_else(|| format!("invalid UTF-8 path {}", path.display()))
-                }
+        use std::path::Component;
+        let local = if path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
+        {
+            path
+        } else {
+            relative
+        };
+        let mut parts = Vec::new();
+        for part in local.components() {
+            if let Component::Normal(p) = part {
+                parts.push(
+                    p.to_str()
+                        .ok_or_else(|| format!("invalid UTF-8 path {}", path.display()))?,
+                );
             }
         }
-        clean
-            .to_str()
-            .map(str::to_string)
-            .ok_or_else(|| format!("invalid UTF-8 path {}", path.display()))
+        Ok(parts.join("/"))
     }
 
     fn file_path(&self, id: &str) -> Result<String, String> {
@@ -512,11 +516,22 @@ fn convert_project(
     settings
         .entry("PRODUCT_NAME".to_string())
         .or_insert_with(|| target_name.to_string());
-    let name = resolve(&settings["PRODUCT_NAME"], &settings, 0)?;
-    if !crate::kinds::valid_name(&name) {
+    let product = resolve(&settings["PRODUCT_NAME"], &settings, 0)?;
+    // Keep PRODUCT_NAME for the display name and bundle identifier in Info.plist.
+    let name: String = product
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c))
+        .collect();
+    if product.contains(['/', '\\']) || !crate::kinds::valid_name(&name) {
         return Err(format!(
             "Xcode product name {:?} cannot be used as a meow product name",
-            name
+            product
+        ));
+    }
+    if name != product {
+        project.note(format!(
+            "using {:?} as the executable for {:?}",
+            name, product
         ));
     }
     settings.insert("EXECUTABLE_NAME".to_string(), name.clone());

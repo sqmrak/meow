@@ -773,6 +773,19 @@ mod tests {
     }
 
     #[test]
+    fn xcode_executable_name_preserves_the_original_app_identity() {
+        let d = xcode_fixture("xcode-name", &XCODE.replace("name = Greeting;", r#"name = "Hello World!";"#));
+        std::fs::write(d.join("App Sources/Info.plist"), XCODE_PLIST.replace("APPL;", r#"APPL; CFBundleDisplayName = "$(PRODUCT_NAME)";"#)).unwrap();
+        migrate(&d, &[]);
+        let cfg = crate::config::load(&d.join("meow.toml")).unwrap();
+        let args = &cfg.step["plist-HelloWorld"].run[0];
+        assert!(args.iter().any(|s| s == "EXECUTABLE_NAME=HelloWorld"));
+        assert!(args.iter().any(|s| s == "PRODUCT_NAME=Hello World!"));
+        assert!(args.iter().any(|s| s == "PRODUCT_BUNDLE_IDENTIFIER=org.example.Hello-World-"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn xcode_configuration_can_be_selected_and_unsupported_phases_are_reported() {
         let d = xcode_fixture("xcode-selection", XCODE);
         let spec = parse_args(&[
