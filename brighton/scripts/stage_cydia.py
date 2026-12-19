@@ -166,7 +166,9 @@ def stage(output, cache=None):
     contents = ('\n'.join(paragraphs) + '\n').encode()
     entries.append(dict(path='/var/lib/dpkg/status', kind='file', source=blob(contents),
                         size=len(contents), mode=0o644, owner=0, group=0))
-    contents = (ROOT / 'ios-tools/cydia/bootstrap.sh').read_bytes()
+    # Git may check out CRLF on Windows. iOS bash treats the CR in
+    # `set -euo pipefail` as part of the option and exits before dpkg.
+    contents = (ROOT / 'ios-tools/cydia/bootstrap.sh').read_bytes().replace(b'\r\n', b'\n')
     entries.append(dict(path='/usr/libexec/brighton-cydia/bootstrap', kind='file', source=blob(contents),
                         size=len(contents), mode=0o755, owner=0, group=0))
     (output / 'manifest.json').write_text(json.dumps(entries))

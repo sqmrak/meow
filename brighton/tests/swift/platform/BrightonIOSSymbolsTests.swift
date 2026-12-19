@@ -52,6 +52,22 @@ final class BrightonIOSSymbolsTests: XCTestCase {
         return try XCTUnwrap(cpu.nativeFunctions[stub])(cpu)
     }
 
+    func testLowNonPIEAddressesExecuteGuestCode() throws {
+        let ram = FlatPhysicalMemory(length: 0x4000)
+        let cpu = ARMv7CPU(memory: ram)
+        BrightonIOSSymbols.install(on: cpu, slide: 0, iosCall: BrightonIOSCall(cpu: cpu)) { _ in }
+        XCTAssertFalse(cpu.nativeFunctions.keys.contains { $0 < 0x3000 })
+        XCTAssertGreaterThanOrEqual(BrightonIOSGL.slotBase, 0x3000)
+        // An ordinary ARM function in /bin/grep spans the old resolver slots.
+        try ram.writeWord32(0xE3A0_0005, at: 0x2180) // mov r0, #5
+        try ram.writeWord32(0xE280_0002, at: 0x2184) // add r0, r0, #2
+        cpu.registers.pc = 0x2180
+        cpu.breakpoints = [0x2188]
+        cpu.run(maxUnits: 3)
+        XCTAssertEqual(cpu.hitBreakpoint, 0x2188)
+        XCTAssertEqual(cpu.registers[0], 7)
+    }
+
     func testMissingMathSymbolsBindToNativeFunctions() throws {
         let (cpu, ram) = try makeCPU()
         for (index, name) in ["___sincosf_stret", "___sincos_stret", "___exp10f", "_CVMetalTextureGetTexture"].enumerated() {

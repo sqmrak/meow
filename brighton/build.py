@@ -123,7 +123,8 @@ def build(args):
         "BrightonEngine", "-emit-object", "-emit-module", "-emit-module-path",
         modules / "BrightonEngine.swiftmodule", "-o", engine, f"@{sources}")
 
-    platform_libs = ["-lbcrypt", "-lws2_32"] if windows else (["-lz"] if mac else ["-lcrypto", "-lz"])
+    platform_libs = ["-lbcrypt", "-lws2_32", "-lole32", "-loleaut32", "-lmfplat", "-lmfuuid", "-lstrmiids",
+                     "-lwmcodecdspuuid", "-luuid"] if windows else (["-lz"] if mac else ["-lcrypto", "-lz"])
     graphics_libs = ["-lEGL", "-lGLESv2"]
     if graphics:
         suffix = ".lib" if windows else ".dylib"
@@ -151,9 +152,9 @@ def build(args):
     binaries.append(backend)
 
     if windows:
-        shared = [graphics / "bin", zlib / "bin", *runtime_paths]
+        shared = [zlib / "bin", *runtime_paths]
         shared += [Path(path) for path in os.environ.get("PATH", "").split(os.pathsep) if path]
-        windows_libraries(binaries, shared, args.output)
+        windows_libraries(binaries, graphics / "bin", shared, args.output)
     elif mac:
         mac_graphics(graphics, binaries, args.output)
     else:

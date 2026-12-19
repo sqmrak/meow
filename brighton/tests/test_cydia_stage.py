@@ -2,11 +2,13 @@ import bz2
 import gzip
 import importlib.util
 import io
+import json
 import lzma
 import pathlib
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('stage_cydia', ROOT / 'scripts/stage_cydia.py')
@@ -46,8 +48,23 @@ class CydiaStageTests(unittest.TestCase):
         self.assertEqual(stage.safe_path('./usr/bin/dpkg'), '/usr/bin/dpkg')
         self.assertEqual(stage.safe_path('./'), '/')
 
+    def test_bootstrap_uses_unix_line_endings_on_windows_checkouts(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = pathlib.Path(scratch)
+            cydia = root / 'ios-tools/cydia'
+            cydia.mkdir(parents=True)
+            (cydia / 'packages.json').write_text('[]')
+            (cydia / 'bootstrap.sh').write_bytes(b'#!/bin/bash\r\nset -euo pipefail\r\n')
+            output = root / 'output'
+            with patch.object(stage, 'ROOT', root):
+                stage.stage(output, root / 'cache')
+            entries = json.loads((output / 'manifest.json').read_text())
+            script = next(e for e in entries if e['path'] == '/usr/libexec/brighton-cydia/bootstrap')
+            data = (output / script['source']).read_bytes()
+            self.assertEqual(data, b'#!/bin/bash\nset -euo pipefail\n')
+            self.assertEqual(script['size'], len(data))
+
     def test_corrupt_cached_package_fails_before_extraction(self):
-        import json
         package = json.loads((ROOT / 'ios-tools/cydia/packages.json').read_text())[0]
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)

@@ -121,8 +121,14 @@ final class MultitouchN1: SPISlave {
     private var receivedTouches: UInt64 = 0
     private var readFrames: UInt64 = 0
     private var resets: UInt64 = 0
+    // The session samples this on every CPU slice. Reformat only after
+    // controller activity, outside the common case of an untouched screen.
+    private var cachedDiagnostics: String?
     var diagnostics: String {
-        "touch controller: \(mode == .firmware ? "firmware" : "bootloader"), input \(receivedTouches), read \(readFrames), queued \(frames.count), reset \(resets), announced \(announcing), answer \(answerPending), command \(lastPacket.prefix(5).map { String(format: "%02x", $0) }.joined())"
+        if let cachedDiagnostics { return cachedDiagnostics }
+        let text = "touch controller: \(mode == .firmware ? "firmware" : "bootloader"), input \(receivedTouches), read \(readFrames), queued \(frames.count), reset \(resets), announced \(announcing), answer \(answerPending), command \(lastPacket.prefix(5).map { String(format: "%02x", $0) }.joined())"
+        cachedDiagnostics = text
+        return text
     }
     /// Frames waiting to be read, oldest first
     private var frames: [[UInt8]] = []
@@ -152,6 +158,7 @@ final class MultitouchN1: SPISlave {
 
     /// Back to the bootloader, as after a reset
     func reset() {
+        cachedDiagnostics = nil
         resets &+= 1
         mode = .bootloader
         reply = Self.repeated(Self.statusOK)
@@ -198,6 +205,7 @@ final class MultitouchN1: SPISlave {
     /// `x`, `y` as fractions of its width and height from the top left.
     /// `time` is the ios clock in milliseconds
     func touch(_ phase: Phase, x: Double, y: Double, time: UInt32) {
+        cachedDiagnostics = nil
         receivedTouches &+= 1
         let sensorX = Double(sensorXRange.lowerBound) + x.clamped * Double(sensorXRange.upperBound - sensorXRange.lowerBound)
         let sensorY = Double(sensorYRange.lowerBound) + (1 - y.clamped) * Double(sensorYRange.upperBound - sensorYRange.lowerBound)
@@ -236,6 +244,7 @@ final class MultitouchN1: SPISlave {
 
     private func emitFrame(time: UInt32) {
         guard mode == .firmware else { return }
+        cachedDiagnostics = nil
         var fingers: [[UInt8]] = []
         if let current = finger {
             if current.state != 0 { fingers.append(Self.fingerRecord(current)) }
@@ -287,6 +296,7 @@ final class MultitouchN1: SPISlave {
 
 
     private func respond(to packet: [UInt8]) {
+        defer { cachedDiagnostics = nil }
         switch mode {
         case .bootloader: respondInBootloader(to: packet)
         case .firmware: respondInFirmware(to: packet)

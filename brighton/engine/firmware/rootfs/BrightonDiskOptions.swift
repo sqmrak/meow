@@ -96,17 +96,15 @@ public enum BrightonDiskResize {
     public static func resize(_ disk: URL, bytes: UInt64) throws {
         _ = try BrightonDiskOptions(bytes: bytes, flags: 0)
         let manager = FileManager.default
-        let attributes = try disk.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
-              let originalSize = attributes.fileSize, originalSize > 0,
-              UInt64(originalSize) <= BrightonBlockDisk.maximumBytes else {
+        guard let originalSize = try brightonRegularFileSize(disk), originalSize > 0,
+              originalSize <= BrightonBlockDisk.maximumBytes else {
             throw HFSPlusError.unsupported("resize requires a regular ios disk, at most 16 GiB")
         }
         let volume = try HFSPlusVolume(source: FileVolumeSource(url: disk))
-        guard UInt64(volume.header.totalBlocks) * UInt64(volume.blockSize) == UInt64(originalSize) else {
+        guard UInt64(volume.header.totalBlocks) * UInt64(volume.blockSize) == originalSize else {
             throw HFSPlusError.corrupt("disk file and HFS+ capacity disagree")
         }
-        if bytes == UInt64(originalSize) { return }
+        if bytes == originalSize { return }
         let builder = try RootFilesystemBuilder(volume: volume)
         // keep unjournaled 7C145 volumes writable after resizing
         if volume.header.attributes & HFSPlusVolumeHeader.journaledAttribute != 0 { try builder.journal(size: 8 << 20) }
@@ -125,7 +123,7 @@ public enum BrightonDiskResize {
             let permissions = try manager.attributesOfItem(atPath: disk.path)[.posixPermissions]
             if let permissions { try manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: temporary.path) }
             #endif
-            try copyBackup(disk, to: backupStage, bytes: UInt64(originalSize))
+            try copyBackup(disk, to: backupStage, bytes: originalSize)
             #if !os(Windows)
             if let permissions { try manager.setAttributes([.posixPermissions: permissions], ofItemAtPath: backupStage.path) }
             #endif

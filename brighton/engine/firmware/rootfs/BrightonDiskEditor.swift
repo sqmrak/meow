@@ -39,8 +39,7 @@ public final class BrightonDiskEditor {
     private var changed = false
 
     public init(disk: URL) throws {
-        let values = try disk.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size > 1026 else {
+        guard let size = try brightonRegularFileSize(disk), size > 1026 else {
             throw HFSPlusError.unsupported("editing needs a regular ios disk")
         }
         let input = try FileHandle(forReadingFrom: disk)
@@ -52,7 +51,7 @@ public final class BrightonDiskEditor {
         let volume = try HFSPlusVolume(source: FileVolumeSource(url: disk))
         journaled = volume.header.attributes & HFSPlusVolumeHeader.journaledAttribute != 0
         builder = try RootFilesystemBuilder(volume: volume)
-        originalSize = UInt64(size)
+        originalSize = size
     }
 
 

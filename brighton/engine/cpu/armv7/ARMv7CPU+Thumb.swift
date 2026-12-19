@@ -486,7 +486,8 @@ extension ARMv7CPU {
 
 
     private func executeThumbBranchExchange(_ instr: ThumbBranchExchangeInstruction, instructionAddress: UInt32) {
-        let target = registers[instr.rm]
+        // BX pc skips a halfword of padding and enters the ARM code at pc + 4.
+        let target = thumbOperandValue(for: instr.rm, instructionAddress: instructionAddress)
         if instr.link {
             registers.lr = registers.pc | 1
         }

@@ -22,8 +22,10 @@ final class BrightonIOSCall {
         let completion: Completion
     }
 
-    /// Unmapped, so only the native function table ever sees it
-    static let returnAddress: UInt32 = 0x0000_2000
+    /// Keep synthetic entry points near the top of iOS 5/6 user space. Non-PIE
+    /// executables (including Cydia's grep) have real code at 0x1000 and 0x2000.
+    static let callbackRegion: UInt32 = 0x7FF0_0000
+    static let returnAddress: UInt32 = callbackRegion + 0x2000
     /// iOS code runs below the hooked function's stack pointer, a hook
     /// keeps nothing there
     private static let stackGap: UInt32 = 0x80
@@ -39,13 +41,21 @@ final class BrightonIOSCall {
     /// Thumb code when its bit 0 is set, ARM code otherwise. A failed setup
     /// also returns false: the hooked function then runs in the ios unchanged
     func call(_ function: UInt32, arguments: [UInt32], on cpu: ARMv7CPU, then completion: @escaping Completion) -> Bool {
-        guard arguments.count <= 4, frames.count < Self.depthLimit, function & 2 == 0 || function & 1 == 1 else { return false }
-        let stack = (cpu.registers.sp &- Self.stackGap) & ~7
+        guard arguments.count <= 16, frames.count < Self.depthLimit, function & 2 == 0 || function & 1 == 1 else { return false }
+        let stackArguments = max(0, arguments.count - 4)
+        let gap = max(Self.stackGap, UInt32(stackArguments * 4) + 32)
+        let stack = (cpu.registers.sp &- gap) & ~7
         let key = Self.key(cpu, stack: stack)
         guard frames[key] == nil else { return false }
+        if arguments.count > 4 {
+            for index in 4..<arguments.count {
+                do { try cpu.writeData(arguments[index], stack &+ UInt32((index - 4) * 4), width: 4) }
+                catch { return false }
+            }
+        }
         frames[key] = Frame(registers: (0..<13).map { cpu.registers[$0] }, stackPointer: cpu.registers.sp,
                             linkRegister: cpu.registers.lr, entry: cpu.registers.pc, thumb: cpu.cpsr.thumbState, completion: completion)
-        for (index, value) in arguments.enumerated() { cpu.registers[index] = value }
+        for index in 0..<min(arguments.count, 4) { cpu.registers[index] = arguments[index] }
         cpu.registers.sp = stack
         cpu.registers.lr = Self.returnAddress | 1
         cpu.registers.pc = function & ~1

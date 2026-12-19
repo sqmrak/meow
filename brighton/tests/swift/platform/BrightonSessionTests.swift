@@ -36,8 +36,8 @@ final class BrightonSessionTests: XCTestCase {
         return word(1) + word(0) + name + word(UInt32(model.count)) + model + Data(count: (4 - model.count % 4) % 4)
     }
 
-    private func kernel(_ device: BrightonDevice = .iPodTouch4) -> Data {
-        let payload = word(0xE3A01008) + word(0xE51FF004) + word(device.kernelVirtualBase + 0x1DF6E8)
+    private func kernel(_ device: BrightonDevice = .iPodTouch4, howto: UInt8 = 8) -> Data {
+        let payload = word(0xE3A01000 | UInt32(howto)) + word(0xE51FF004) + word(device.kernelVirtualBase + 0x1DF6E8)
         let threadSize = 8 + 8 + 17 * 4
         let payloadOffset = 28 + 56 + threadSize + 24
         var segment = word(1) + word(56) + Data(repeating: 0, count: 16)
@@ -81,9 +81,10 @@ final class BrightonSessionTests: XCTestCase {
 
     func testPacingForgivesLagWithoutAnAnimationBurst() throws {
         let session = try session()
+        let millisecond = S5L8930XPlatform.instructionsPerTimebaseTick * 24_000
         let start: UInt64 = 1_000_000_000
         XCTAssertEqual(session.paceLimit(now: start), 0)
-        session.cpu.retiredInstructionCount = 384_000
+        session.cpu.retiredInstructionCount = millisecond
         let virtual = session.cpu.virtualTime
         // a slow host pins the clock here, it must not grant 250 ms of WFI skips
         XCTAssertEqual(session.paceLimit(now: start + 1_000_000_000), virtual)
@@ -91,7 +92,7 @@ final class BrightonSessionTests: XCTestCase {
         XCTAssertEqual(session.workTiming.forgivenLags, 1)
         XCTAssertEqual(session.workTiming.forgivenLagNanoseconds, 999_000_000)
         XCTAssertEqual(session.paceLimit(now: start + 1_000_000_000), virtual)
-        XCTAssertEqual(session.paceLimit(now: start + 1_010_000_000), virtual + 3_840_000)
+        XCTAssertEqual(session.paceLimit(now: start + 1_010_000_000), virtual + 10 * millisecond)
         XCTAssertEqual(session.workTiming.forgivenLags, 1)
         XCTAssertEqual(session.paceLimit(now: start + 2_000_000_000), virtual)
         XCTAssertEqual(session.workTiming.forgivenLags, 2)
@@ -99,12 +100,13 @@ final class BrightonSessionTests: XCTestCase {
 
     func testPacingUsesElapsedTimeWithinTheLagBound() throws {
         let session = try session()
+        let millisecond = S5L8930XPlatform.instructionsPerTimebaseTick * 24_000
         let start: UInt64 = 1_000_000_000
         XCTAssertEqual(session.paceLimit(now: start), 0)
-        session.cpu.retiredInstructionCount = 384_000
-        XCTAssertEqual(session.paceLimit(now: start + 100_000_000), 38_400_000)
-        XCTAssertEqual(session.paceLimit(now: start + 100_000_000), 38_400_000)
-        XCTAssertEqual(session.paceLimit(now: start + 200_000_000), 76_800_000)
+        session.cpu.retiredInstructionCount = millisecond
+        XCTAssertEqual(session.paceLimit(now: start + 100_000_000), 100 * millisecond)
+        XCTAssertEqual(session.paceLimit(now: start + 100_000_000), 100 * millisecond)
+        XCTAssertEqual(session.paceLimit(now: start + 200_000_000), 200 * millisecond)
         XCTAssertEqual(session.workTiming.forgivenLags, 0)
         XCTAssertEqual(session.workTiming.forgivenLagNanoseconds, 0)
     }
@@ -215,6 +217,26 @@ final class BrightonSessionTests: XCTestCase {
         XCTAssertEqual(snapshot.state, .shutDown)
         XCTAssertEqual(snapshot.retiredInstructions, 2)
         XCTAssertTrue(session.stop().storageFlushed)
+    }
+
+    func testEmergencyRebootReportsPanicAndNormalRebootReportsRestart() throws {
+        for paniced: UInt32 in [0, 1] {
+            let session = try EmulationSession(kernel: kernel(howto: 0), deviceTree: tree(), rootFilesystem: disk)
+            session.cpu.registers[0] = paniced
+            let finished = expectation(description: "ios boot")
+            session.onFinish = { _ in finished.fulfill() }
+            session.start()
+            wait(for: [finished], timeout: 10)
+            let result = session.stop()
+            XCTAssertTrue(result.storageFlushed)
+            if paniced == 0 {
+                XCTAssertEqual(result.state, .restarting)
+            } else if case .panicked(let reason) = result.state {
+                XCTAssertTrue(reason.contains("paniced=1"))
+            } else {
+                XCTFail("unexpected emergency reboot state: \(result.state)")
+            }
+        }
     }
 
     func testStopBeforeStartFlushesMappedDiskAndSealsSession() throws {

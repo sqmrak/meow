@@ -106,7 +106,11 @@ final class S5L8930XPlatformTests: XCTestCase {
         XCTAssertEqual(cpu.nextDeviceEventAt, 400_000 * instructions)
         platform.deviceEventDue(at: 400_000 * instructions)
         XCTAssertEqual(cpu.nextDeviceEventAt, 800_000 * instructions)
+        #if os(Windows) && arch(x86_64)
+        XCTAssertEqual(instructions, 12)
+        #else
         XCTAssertEqual(instructions, 16)
+        #endif
     }
 
     /// every modeled device answers at its physical base and at the

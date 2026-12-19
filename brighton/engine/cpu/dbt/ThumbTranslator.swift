@@ -292,7 +292,7 @@ enum ThumbTranslator {
             }
 
         case .branchExchange(let i):
-            e.read(2, ios: i.rm, pcValue: next)
+            e.read(2, ios: i.rm, pcValue: pc &+ 4)
             if i.link { e.constant(3, next | 1); e.store(ios: 14, 3) }
             e.a.and(w: 0, 2, imm: 0xFFFF_FFFE, scratch: 15)
             e.a.and(w: 1, 2, imm: 1, scratch: 15)

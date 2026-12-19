@@ -1,6 +1,7 @@
 #ifndef BRIGHTON_RUST_H
 #define BRIGHTON_RUST_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* the part of the translated code's software tlb that the rust helper fills. the swift side owns every array and fills
@@ -71,5 +72,22 @@ uint32_t brighton_compile_block(const struct brighton_compile_config *config, st
 uint32_t brighton_interpret_in_place(void *context, uint32_t expected_next);
 /* returns 2 without architectural effects when the instruction is not handled by rust */
 uint32_t brighton_interpret_try(void *context, uint32_t expected_next);
+/* caller-owned, zeroed once and aligned to 64 bytes */
+uint32_t brighton_interpreter_cache_size(void);
+#if defined(_WIN32) && (defined(_M_X64) || defined(__x86_64__))
+/* Optional per-CPU x64 code arena, with separate RX and RW views. Initialize
+   once, then reset between batches whenever the breakpoint filter changes. */
+uint32_t brighton_x64_init(void *cache, void *rx, void *rw, size_t length,
+                           void (*invalidate)(void *, void *, size_t));
+void brighton_x64_reset(void *cache);
+/* Instructions, entries, translations, bytes in use, code mismatches, resets and reused segments. */
+void brighton_x64_statistics(const void *cache, uint64_t counters[6]);
+#endif
+/* The caller has checked the initial PC. Stop before the next breakpoint, a device deadline, a change of
+   address space or an instruction for Swift (exitDeopt). The filter is two consecutive 32768-bit maps,
+   indexed by (PC >> 1) & 32767 and (PC >> 12) & 32767. A possible stop has both bits set.
+   Counter reads at timer_base (0 disables) see the virtual instruction count / instructions_per_tick. */
+uint32_t brighton_interpret_loop(void *context, uint32_t units, const uint64_t *filter, void *cache,
+                                 uint64_t virtual_time, uint32_t timer_base, uint32_t instructions_per_tick);
 
 #endif

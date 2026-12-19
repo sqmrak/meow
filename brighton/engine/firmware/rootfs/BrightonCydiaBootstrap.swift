@@ -227,9 +227,7 @@ enum BrightonCydiaBootstrap {
     // repair stopped persistent ios without replacing their preferences or installed packages
     static func repairIfNeeded(rootFilesystem: URL, device: BrightonDevice = .iPodTouch4) throws -> Bool {
         let manager = FileManager.default
-        let values = try rootFilesystem.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true,
-              let originalSize = values.fileSize, originalSize > 0 else {
+        guard let originalSize = try brightonRegularFileSize(rootFilesystem), originalSize > 0 else {
             throw HFSPlusError.unsupported("Cydia repair requires a regular ios disk")
         }
         // the session API also accepts raw block images, only HFS+ has an iOS file tree
@@ -280,7 +278,8 @@ enum BrightonCydiaBootstrap {
         // only known render-server jobs are migrated to the matching host GL driver
         let graphics = try RootFilesystemRecipe.hardwareGraphics(in: builder)
         let registration = try (device.services.firmware == .ios6) || !BrightonApplicationRegistration.update(in: builder)
-        if (!cydia || builder.contains("/.cydia_no_stash")) && trust && !nameChanged && apt && ssh && ctl && sources && methods && graphics && registration && !activationChanged && !servicesChanged && !stashingChanged && !capabilitiesChanged { return false }
+        let substrateChanged = try BrightonSubstrateBootstrap.migrateIfNeeded(in: builder, firmware: device.services.firmware)
+        if (!cydia || builder.contains("/.cydia_no_stash")) && trust && !nameChanged && apt && ssh && ctl && sources && methods && graphics && registration && !activationChanged && !servicesChanged && !stashingChanged && !capabilitiesChanged && !substrateChanged { return false }
         if cydia {
             try preventStashing(in: builder)
             if !apt { try configureAPT(in: builder) }
@@ -295,7 +294,7 @@ enum BrightonCydiaBootstrap {
         let temporary = rootFilesystem.deletingLastPathComponent().appendingPathComponent(".cydia-repair-" + UUID().uuidString + ".hfs")
         do {
             try builder.write(to: temporary, freeSpace: min(builder.volumeFreeBytes, 8 << 20),
-                              maximumVolumeBytes: UInt64(originalSize))
+                              maximumVolumeBytes: originalSize)
             let verified = try RootFilesystemBuilder(volume: HFSPlusVolume(source: FileVolumeSource(url: temporary)))
             let namePath = device.services.firmware == .ios3 ? BrightonDiskEditor.springBoardPreferences : springBoardPath
             guard (!cydia || (verified.contains("/.cydia_no_stash") && verified.contains(application))),
@@ -307,6 +306,7 @@ enum BrightonCydiaBootstrap {
                   (try !cydia || !sourcesNeedRepair(in: verified)),
                   (try !cydia || BrightonAptMethods.isInstalled(in: verified, firmware: device.services.firmware)),
                   (try !nameChanged || verified.contents(of: namePath) == builder.contents(of: namePath)),
+                  (!substrateChanged || BrightonSubstrateBootstrap.migrated(in: verified, firmware: device.services.firmware)),
                   verified.fileCount == builder.fileCount else { throw HFSPlusError.corrupt("Cydia repair verification") }
             let output = try FileHandle(forWritingTo: temporary)
             do { try output.synchronize() }

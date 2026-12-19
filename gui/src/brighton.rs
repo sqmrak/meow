@@ -89,7 +89,7 @@ pub struct Brighton {
     touch: Option<[u16; 2]>,
     button: Option<u8>,
     artwork: brighton_device::Artwork,
-    packages: VecDeque<Package>,
+    packages: VecDeque<Vec<Package>>,
     package_name: Option<String>,
     package_phase: Option<&'static str>,
     package_result: Option<Result<String, String>>,
@@ -275,17 +275,38 @@ impl Brighton {
     }
 
     pub fn queue_package(&mut self, path: &Path) {
+        self.queue_packages(&[path.to_path_buf()]);
+    }
+
+    pub fn queue_packages(&mut self, paths: &[PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
         self.open = true;
+        let queued: usize = self.packages.iter().map(Vec::len).sum();
         let result = if !Self::available() {
             Err("Brighton requires x86-64 or arm64 on Linux, macOS, or Windows.".into())
-        } else if self.packages.len() >= 32 {
+        } else if queued + paths.len() > 32 {
             Err("The Brighton installation queue is full.".into())
         } else {
-            Package::open(path)
+            paths.iter().map(|path| Package::open(path)).collect::<Result<Vec<_>, _>>()
         };
         match result {
-            Ok(package) => {
-                self.packages.push_back(package);
+            Ok(packages) => {
+                // Keep each selection separate. All DEBs in a selection share
+                // a dpkg invocation, even if the picker interleaved some IPAs.
+                let mut debs = None;
+                for package in packages {
+                    if package.kind == PackageKind::Deb {
+                        let index = *debs.get_or_insert_with(|| {
+                            self.packages.push_back(Vec::new());
+                            self.packages.len() - 1
+                        });
+                        self.packages[index].push(package);
+                    } else {
+                        self.packages.push_back(vec![package]);
+                    }
+                }
                 self.package_result = None;
             }
             Err(error) => self.package_result = Some(Err(error)),
@@ -293,8 +314,8 @@ impl Brighton {
     }
 
     fn fail_queue(&mut self, reason: &str) {
-        if let Some(package) = self.packages.front() {
-            self.package_result = Some(Err(format!("{}: {reason}", package.name())));
+        if let Some(packages) = self.packages.front() {
+            self.package_result = Some(Err(format!("{}: {reason}", package_names(packages))));
             self.packages.clear();
         }
     }
@@ -302,10 +323,11 @@ impl Brighton {
     fn finish_package(&mut self, result: Result<(), String>) {
         let name = self.package_name.take().unwrap_or_default();
         self.package_phase = None;
-        self.package_result = Some(match result {
-            Ok(()) => Ok(format!("Installed {name}")),
-            Err(error) => Err(format!("{name}: {error}")),
-        });
+        match result {
+            Ok(()) if !matches!(self.package_result, Some(Err(_))) => self.package_result = Some(Ok(name)),
+            Ok(()) => {}
+            Err(error) => self.package_result = Some(Err(format!("{name}: {error}"))),
+        }
     }
 
     fn advance_packages(&mut self, ctx: &egui::Context, config: &BrightonSettings) {
@@ -318,8 +340,8 @@ impl Brighton {
                 self.fail_queue(&error);
                 return;
             }
-            if next.kind == PackageKind::Ipa {
-                let package = self.packages.pop_front().expect("queued package");
+            if next[0].kind == PackageKind::Ipa {
+                let package = self.packages.pop_front().unwrap().pop().expect("queued IPA");
                 self.package_name = Some(package.name());
                 self.start(ctx, config, Some(package));
             } else {
@@ -341,14 +363,14 @@ impl Brighton {
                 return;
             }
         };
-        let package = self.packages.pop_front().expect("queued package");
-        self.package_name = Some(package.name());
+        let packages = self.packages.pop_front().expect("queued packages");
+        self.package_name = Some(package_names(&packages));
         self.package_phase = Some("Waiting for Cydia…");
         let (send, receive) = mpsc::channel();
         self.package_events = Some(receive);
         let ctx = ctx.clone();
         self.package_worker = Some(thread::spawn(move || {
-            let result = install::install_live(&package, port, &hosts, &executable, |phase| {
+            let result = install::install_live(&packages, port, &hosts, &executable, |phase| {
                 let _ = send.send(PackageEvent::Phase(phase));
                 ctx.request_repaint();
             });
@@ -396,9 +418,7 @@ impl Brighton {
                         let dialog = crate::file_dialog::new(tr("Install in Brighton"), None)
                             .add_filter(tr("iOS packages"), &["ipa", "deb", "IPA", "DEB"]);
                         if let Some(paths) = dialog.pick_files() {
-                            for path in paths {
-                                self.queue_package(&path);
-                            }
+                            self.queue_packages(&paths);
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -450,7 +470,7 @@ impl Brighton {
             egui::Panel::top("brighton-install-progress")
                 .frame(Frame::new().fill(p.card).inner_margin(Margin::symmetric(10, 4)))
                 .show(ui, |ui| {
-                    let name = self.package_name.clone().or_else(|| self.packages.front().map(Package::name));
+                    let name = self.package_name.clone().or_else(|| self.packages.front().map(|p| package_names(p)));
                     if let Some(name) = name {
                         let phase = self.package_phase.or(self.status).unwrap_or("Waiting for iOS…");
                         ui.horizontal(|ui| {
@@ -460,17 +480,38 @@ impl Brighton {
                         ui.add(egui::Label::new(&name).truncate()).on_hover_text(name);
                         let queued = self.packages.len().saturating_sub(usize::from(self.package_name.is_none()));
                         if queued > 0 {
-                            ui.label(RichText::new(format!("{queued} queued")).color(p.dim));
+                            ui.label(RichText::new(format!("{}: {queued}", tr("Queued"))).color(p.dim));
                         }
                     }
                     if let Some(result) = &self.package_result {
-                        let (message, color) = match result {
-                            Ok(name) => (name, p.text),
-                            Err(error) => (error, p.error),
-                        };
-                        let dismiss = ui.horizontal(|ui| {
+                        let dismiss = ui.horizontal_top(|ui| {
                             let dismiss = ui.small_button("×").on_hover_text(tr("Dismiss")).clicked();
-                            ui.add(egui::Label::new(RichText::new(message).color(color)).truncate()).on_hover_text(message);
+                            match result {
+                                Ok(name) => {
+                                    let message = format!("{}: {name}", tr("Installed"));
+                                    ui.add(egui::Label::new(&message).truncate()).on_hover_text(message);
+                                }
+                                Err(error) => ui.vertical(|ui| {
+                                    let missing = install::unmet_dependencies(error);
+                                    if !missing.is_empty() {
+                                        ui.colored_label(p.error, tr("Missing dependencies"));
+                                        ui.label(tr("Select the package and all required .deb files together."));
+                                        egui::ScrollArea::vertical().id_salt("brighton-missing").max_height(78.0).show(ui, |ui| {
+                                            ui.add(egui::Label::new(missing.join(", ")).wrap().selectable(true));
+                                        });
+                                    } else if error.contains('\n') {
+                                        ui.colored_label(p.error, tr("Installation failed"));
+                                    } else {
+                                        ui.add(egui::Label::new(RichText::new(error).color(p.error)).wrap().selectable(true));
+                                        return;
+                                    }
+                                    egui::CollapsingHeader::new(tr("Installation log")).show(ui, |ui| {
+                                        egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                                            crate::widgets::mono_block(ui, error);
+                                        });
+                                    });
+                                }).inner,
+                            }
                             dismiss
                         }).inner;
                         if dismiss {
@@ -550,18 +591,18 @@ impl Brighton {
         let geometry = brighton_device::Geometry::new(body);
         let display = geometry.display();
         let uv = egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        let (pointer, pressed, down, focused) = ui.input(|input| {
-            (
-                input.pointer.interact_pos(),
-                input.pointer.primary_pressed(),
-                input.pointer.primary_down(),
-                input.focused,
-            )
-        });
-
-        if focused && self.input.is_some() {
-            if let Some(point) = pointer {
-                if pressed && ui.clip_rect().contains(point) {
+        let clip = ui.clip_rect();
+        ui.input(|input| {
+            if !input.focused || self.input.is_none() {
+                self.release_controls();
+                return;
+            }
+            // A release and the next press can arrive in the same repaint.
+            // The final pointer state alone would turn two clicks into one.
+            for (point, pressed) in primary_buttons(&input.events) {
+                if !pressed {
+                    self.release_controls();
+                } else if clip.contains(point) {
                     if let Some(button) = geometry.button_at(point) {
                         self.button = Some(button);
                         self.command(button, [1, 0]);
@@ -570,18 +611,20 @@ impl Brighton {
                         self.touch = Some(pixel);
                         self.command(0, pixel);
                     }
-                } else if down {
+                }
+            }
+            if !input.pointer.primary_down() {
+                self.release_controls();
+            } else if let Some(point) = input.pointer.interact_pos() {
+                if let Some(last) = self.touch {
                     let pixel = guest_pixel(display, point);
-                    if self.touch.is_some_and(|last| last != pixel) {
+                    if last != pixel {
                         self.touch = Some(pixel);
                         self.command(1, pixel);
                     }
                 }
             }
-        }
-        if !down || !focused {
-            self.release_controls();
-        }
+        });
 
         let artwork = self
             .artwork
@@ -594,6 +637,53 @@ impl Brighton {
             ui.painter().rect_filled(display, 0.0, Color32::BLACK);
         }
     }
+}
+
+fn package_names(packages: &[Package]) -> String {
+    packages.iter().map(Package::name).collect::<Vec<_>>().join(", ")
+}
+
+#[test]
+fn each_selection_groups_debs_and_keeps_ipas_independent() {
+    let dir = std::env::temp_dir().join(format!("meow-brighton-packages-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let paths = ["first.ipa", "app.deb", "second.IPA", "lib's package.DEB"].map(|name| dir.join(name));
+    for path in &paths {
+        fs::write(path, b"test").unwrap();
+    }
+    let mut guest = Brighton::default();
+    guest.queue_packages(&paths);
+    guest.queue_package(&paths[1]);
+    assert_eq!(guest.packages.len(), 4);
+    assert_eq!(package_names(&guest.packages[0]), "first.ipa");
+    assert_eq!(package_names(&guest.packages[1]), "app.deb, lib's package.DEB");
+    assert_eq!(package_names(&guest.packages[2]), "second.IPA");
+    assert_eq!(package_names(&guest.packages[3]), "app.deb");
+    guest.queue_packages(&[paths[0].clone(), dir.join("missing.deb")]);
+    assert!(matches!(guest.package_result, Some(Err(_))));
+    guest.queue_packages(&vec![paths[1].clone(); 28]);
+    assert_eq!(guest.packages.len(), 4);
+    assert_eq!(guest.package_result.as_ref().unwrap().as_ref().unwrap_err(), "The Brighton installation queue is full.");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+fn primary_buttons(events: &[egui::Event]) -> impl Iterator<Item = (egui::Pos2, bool)> + '_ {
+    events.iter().filter_map(|event| match event {
+        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } => Some((*pos, *pressed)),
+        _ => None,
+    })
+}
+
+#[test]
+fn home_double_click_keeps_all_edges_in_one_repaint() {
+    let geometry = brighton_device::Geometry::new(egui::Rect::from_min_size(egui::Pos2::ZERO, brighton_device::SIZE));
+    let home = pos2(brighton_device::SIZE.x / 2.0, brighton_device::SIZE.y * 0.92);
+    let click = |pressed| egui::Event::PointerButton {
+        pos: home, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE,
+    };
+    let events = [click(true), click(false), egui::Event::PointerMoved(home), click(true), click(false)];
+    let buttons: Vec<_> = primary_buttons(&events).map(|(pos, down)| (geometry.button_at(pos), down)).collect();
+    assert_eq!(buttons, [(Some(3), true), (Some(3), false), (Some(3), true), (Some(3), false)]);
 }
 
 fn guest_pixel(display: egui::Rect, point: egui::Pos2) -> [u16; 2] {
@@ -1161,7 +1251,7 @@ mod tests {
             guest.queue_package(Path::new(&path));
             guest.advance_packages(&ctx, &config);
             assert!(!guest.offline_package);
-            let package = guest.packages.pop_front().unwrap();
+            let package = guest.packages.pop_front().unwrap().pop().unwrap();
             assert!(package.kind == PackageKind::Deb);
             package
         });
@@ -1231,11 +1321,16 @@ mod tests {
                 .ok_or("MEOW_BRIGHTON_TEST_GUI must point to the GUI executable")?;
             for package in packages {
                 let phases = Mutex::new(Vec::new());
-                install::install_live(&package, port, &hosts, Path::new(&executable), |phase| {
+                let mut expected = vec!["Uploading package…"];
+                if package.kind == PackageKind::Deb {
+                    expected.push("Checking dependencies…");
+                }
+                expected.push("Installing package…");
+                install::install_live(&[package], port, &hosts, Path::new(&executable), |phase| {
                     phases.lock().unwrap().push(phase);
                     eprintln!("{phase}");
                 })?;
-                assert_eq!(*phases.lock().unwrap(), ["Uploading package…", "Installing package…"]);
+                assert_eq!(*phases.lock().unwrap(), expected);
             }
             Ok::<_, String>(())
         })();

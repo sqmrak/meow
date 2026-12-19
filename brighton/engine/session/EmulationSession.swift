@@ -53,6 +53,7 @@ final class EmulationSession {
     private static let haltFlag: UInt32 = 1 << 3
 
     let cpu: ARMv7CPU
+    private var jitAvailable = false
     let device: BrightonDevice
     let entries: KernelEntries
     let platform: S5L8930XPlatform
@@ -109,13 +110,9 @@ final class EmulationSession {
     }
 
     private let lock = NSLock()
-    private var pendingInput: [(event: InputEvent, sent: Date)] = []
-    /// Buttons down: when the press was sent, and the ios time it
-    /// landed at (emulation thread only)
-    private var buttonsDown: [Button: (sent: Date, landed: UInt64)] = [:]
-    /// Buttons released on the host whose release the ios hasn't seen
-    /// yet, and the ios time it lands at (emulation thread only)
-    private var releasesDue: [Button: UInt64] = [:]
+    private var pendingInput: [(event: InputEvent, sent: UInt64)] = []
+    private var buttons: [Button: ButtonTimeline] = [:]
+    private var nextButtonEdge: UInt64 = .max
     private var stopRequested = false
     private var requestedFrameRate = 60
 
@@ -254,7 +251,12 @@ final class EmulationSession {
         // iOS, once a debugger such as StikDebug has prepared memory for
         // it); the interpreter otherwise
         cpu.dbt = DBTEngine(cpu: cpu)
-        if cpu.dbt == nil {
+        jitAvailable = cpu.dbt != nil
+        #if os(Windows) && arch(x86_64)
+        jitAvailable = cpu.x64Available
+        recordDiagnostic(jitAvailable ? "Windows x64 translator active" : "Windows x64 interpreter active")
+        #else
+        if !jitAvailable {
             #if arch(arm64)
             recordDiagnostic(JITMemory.shared == nil ? "no executable memory (errno \(JITMemory.unavailableErrno)), the interpreter runs the ios"
                                                       : "the translator found no ios ram range, the interpreter runs the ios")
@@ -262,6 +264,7 @@ final class EmulationSession {
             recordDiagnostic("the translator emits arm64, the interpreter runs the ios")
             #endif
         }
+        #endif
         KernelAcceleration.install(on: cpu)
         if desktopLink {
             BrightonDesktopLink.install(on: cpu, report: { [weak self] in self?.recordDiagnostic($0) })
@@ -421,7 +424,7 @@ final class EmulationSession {
 
     func send(_ event: InputEvent) {
         lock.lock()
-        pendingInput.append((event, Date()))
+        pendingInput.append((event, DispatchTime.now().uptimeNanoseconds))
         lock.unlock()
         inputArrived.signal()
     }
@@ -480,7 +483,7 @@ final class EmulationSession {
     func snapshot() -> Snapshot {
         lock.lock()
         defer { lock.unlock() }
-        return Snapshot(state: state, retiredInstructions: retired, virtualTime: virtualTime, touchDiagnostics: touchDiagnostics, jitAvailable: cpu.dbt != nil)
+        return Snapshot(state: state, retiredInstructions: retired, virtualTime: virtualTime, touchDiagnostics: touchDiagnostics, jitAvailable: jitAvailable)
     }
 
 
@@ -496,54 +499,38 @@ final class EmulationSession {
         }
     }
 
-    private static func release(_ button: Button) -> InputEvent {
+    private static func event(_ button: Button, pressed: Bool) -> InputEvent {
         switch button {
-        case .home: .homeButton(pressed: false)
-        case .power: .powerButton(pressed: false)
-        case .volumeUp: .volumeUp(pressed: false)
-        case .volumeDown: .volumeDown(pressed: false)
+        case .home: .homeButton(pressed: pressed)
+        case .power: .powerButton(pressed: pressed)
+        case .volumeUp: .volumeUp(pressed: pressed)
+        case .volumeDown: .volumeDown(pressed: pressed)
         }
     }
 
-    /// the longest hold a release waits for: a little over the two
-    /// seconds iOS takes for "slide to power off". Not much more, while
-    /// the ios is busy its clock runs behind real time, so a longer wait
-    /// keeps iOS thinking the button is down (and ignoring the slider)
-    /// for real seconds after it was let go
-    private static let longestHold: TimeInterval = 3
-
-    /// Applies input, all at once except button releases. The ios
-    /// clock runs several times slower than the host's while it's busy,
-    /// and iOS tells a press from a hold by how long it lasts in its own
-    /// time, so a button is released only once the ios has seen it
-    /// held as long as it really was (up to `longestHold`). Otherwise a
-    /// hold long enough to bring up "slide to power off" could land as a
-    /// tap, which sleeps the device. Touches never wait
-    private func apply(_ input: [(event: InputEvent, sent: Date)]) {
+    /// A busy guest's clock can lag the host. Keep both halves of each
+    /// click in guest time, independently of touches and the other pins.
+    private func apply(_ input: [(event: InputEvent, sent: UInt64)]) {
+        let now = cpu.virtualTime
+        guard !input.isEmpty || now >= nextButtonEdge else { return }
         for (event, sent) in input {
             guard let (button, pressed) = Self.button(event) else {
                 platform.handle(event)
                 continue
             }
-            if pressed {
-                if button == .home || button == .power, cpuPower?.sleeping == true {
-                    cpuPower?.wake(cpu: cpu)
-                    recordDiagnostic("S5L8922 CPU wake through the kernel reset vector")
-                }
-                if releasesDue.removeValue(forKey: button) != nil { platform.handle(Self.release(button)) }
-                platform.handle(event)
-                buttonsDown[button] = (sent, cpu.virtualTime)
-            } else if let down = buttonsDown.removeValue(forKey: button) {
-                let held = min(max(sent.timeIntervalSince(down.sent), 0), Self.longestHold)
-                releasesDue[button] = down.landed &+ UInt64(held * virtualTimePerHostSecond)
-            } else {
-                platform.handle(event)
+            if pressed, button == .home || button == .power, cpuPower?.sleeping == true {
+                cpuPower?.wake(cpu: cpu)
+                recordDiagnostic("S5L8922 CPU wake through the kernel reset vector")
+            }
+            buttons[button, default: ButtonTimeline()].enqueue(
+                pressed: pressed, sent: sent, unitsPerSecond: virtualTimePerHostSecond)
+        }
+        for button in buttons.keys {
+            if let pressed = buttons[button]?.takeDue(at: now) {
+                platform.handle(Self.event(button, pressed: pressed))
             }
         }
-        for (button, due) in releasesDue where cpu.virtualTime >= due {
-            releasesDue[button] = nil
-            platform.handle(Self.release(button))
-        }
+        nextButtonEdge = buttons.values.map(\.deadline).min() ?? .max
     }
 
 
@@ -560,6 +547,10 @@ final class EmulationSession {
             brighton_thread_begin(1_000_000_000 / 60, $0.baseAddress, $0.count)
         }
         if diagnostic[0] != 0 { recordDiagnostic(String(cString: diagnostic)) }
+        #if os(Windows) && arch(x86_64)
+        let traceInterpreter = ProcessInfo.processInfo.environment["BRIGHTON_RUST_LOOP_TRACE"] == "1"
+        var lastTrace: UInt64 = 0
+        #endif
         while true {
             let workStarted = DispatchTime.now().uptimeNanoseconds
             let waitedBefore = idleNanoseconds
@@ -593,9 +584,20 @@ final class EmulationSession {
             }
 
             let limit = paceLimit()
-            let release = releasesDue.values.min() ?? .max
-            let deadline = min(limit, release)
+            let deadline = min(limit, nextButtonEdge)
+            #if os(Windows) && arch(x86_64)
+            // Return to the input queue every few milliseconds on x64.
+            let ran = cpu.run(maxUnits: 150_000, until: deadline)
+            if traceInterpreter, workStarted &- lastTrace >= 1_000_000_000 {
+                lastTrace = workStarted
+                fputs("cpu pc=0x\(String(cpu.registers.pc, radix: 16)) thumb=\(cpu.cpsr.thumbState) it=\(cpu.itState) retired=\(cpu.retiredInstructionCount) virtual=\(cpu.virtualTime)\n", stderr)
+                if let stats = cpu.x64Statistics() {
+                    fputs("x64: retired=\(stats[0]) entries=\(stats[1]) blocks=\(stats[2]) bytes=\(stats[3]) stale=\(stats[4]) flushes=\(stats[5])\n", stderr)
+                }
+            }
+            #else
             let ran = cpu.run(maxUnits: 1_000_000, until: deadline)
+            #endif
             if persistentRootFilesystem, platform.norFlash?.dirty == true {
                 do { try flushNOR() }
                 catch { finalState = .halted("couldn't save ios boot flash: \(error)"); break }
@@ -651,15 +653,23 @@ final class EmulationSession {
                             didPresent: { [weak display] in display?.iosFramePresented() },
                             report: { [weak self] in self?.recordDiagnostic($0) })
                     }
+                    let screenDriver = iosGL
                     device.services.installHooks(on: cpu, slide: arguments.load(as: UInt32.self), call: iosCall, network: wifi,
                         vibrate: { [weak self] in self?.vibrate($0) },
+                        screen: { [weak screenDriver] width, height in screenDriver?.snapshotScreen(width: width, height: height) },
                         report: { [weak self] in self?.recordDiagnostic($0) })
                 }
                 continue
             }
             if let shutdown = entries.shutdown, cpu.hitBreakpoint == shutdown {
                 recordDiagnostic(String(format: "ios boot(): paniced=%u howto=%08x", cpu.registers[0], cpu.registers[1]))
-                finalState = cpu.registers[1] & Self.haltFlag != 0 ? .shutDown : .restarting
+                // XNU can go straight to boot(1, ...), e.g. when launchd dies.
+                // This path never reaches the panic breakpoints below.
+                if cpu.registers[0] == 1 {
+                    finalState = .panicked("iOS requested an emergency reboot (boot: paniced=1)")
+                } else {
+                    finalState = cpu.registers[1] & Self.haltFlag != 0 ? .shutDown : .restarting
+                }
                 break
             }
             if let hit = cpu.hitBreakpoint, let register = entries.panic[hit] {
@@ -685,10 +695,10 @@ final class EmulationSession {
                 finalState = .halted("the CPU stopped making progress")
                 break
             }
-            // deliver the button release before waiting for a later device interrupt
-            if release > cpu.virtualTime {
+            // Deliver the next pin transition before a later device interrupt.
+            if nextButtonEdge > cpu.virtualTime {
                 if cpu.idleBlocked {
-                    let next = min(cpu.nextDeviceEventAt, release)
+                    let next = min(cpu.nextDeviceEventAt, nextButtonEdge)
                     suspended = next == .max
                     if suspended { brighton_thread_pause(workSession) }
                     let currentLimit = paceLimit()

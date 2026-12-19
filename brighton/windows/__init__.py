@@ -4,10 +4,17 @@ import subprocess
 from pathlib import Path
 
 
-def windows_libraries(binaries, search, dest):
+def windows_libraries(binaries, graphics, search, dest):
     pending = list(binaries)
+    # ANGLE loads the Vulkan loader dynamically, so dumpbin cannot see it.
+    # Refresh the graphics libraries together when rebuilding into an existing bin/.
+    for name in ("libEGL.dll", "libGLESv2.dll", "vulkan-1.dll"):
+        source = graphics / name
+        if name == "vulkan-1.dll" and not source.is_file():
+            continue
+        pending.append(Path(shutil.copy2(source, dest / name)))
     libraries = {}
-    for path in search:
+    for path in (graphics, *search):
         for dll in path.glob("*.dll"):
             libraries.setdefault(dll.name.lower(), dll)
     copied = {p.name.lower() for p in dest.glob("*.dll")}

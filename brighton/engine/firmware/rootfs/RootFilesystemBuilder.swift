@@ -468,7 +468,7 @@ enum RootFilesystemRecipe {
     }
 
     /// Bumped whenever the edits change, so prepared images are rebuilt
-    static let version = 21
+    static let version = 22
     static let backboardPath = "/System/Library/LaunchDaemons/com.apple.backboardd.plist"
     /// Room left for the ios to write into (logs, caches, preferences)
     static let freeSpace: UInt64 = 64 << 20
@@ -984,7 +984,9 @@ enum RootFilesystemRecipe {
 
     /// a file list resource: one path per line; `#` starts a comment
     static func fileList(_ text: String) -> [String] {
-        text.split(separator: "\n").map(String.init).filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        // Swift treats CRLF as one Character. A literal LF separator skips
+        // every line in a Windows checkout, leaving the entire list a comment.
+        text.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("#") }.map(String.init)
     }
 
     private static func binaryPlist(_ dictionary: [String: Any]) throws -> [UInt8] {

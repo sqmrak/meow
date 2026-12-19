@@ -560,19 +560,7 @@ final class DBTEngine {
         context.storeBytes(of: cpu.tlbTagContext, toByteOffset: C.asidTag, as: UInt32.self)
         cpu.markASIDUsed()
         context.storeBytes(of: UInt64(UInt(bitPattern: table)), toByteOffset: C.table, as: UInt64.self)
-        if !refillThunks.isEmpty {
-            let state = tlbState
-            state.pointee.ttbr0 = cpu.cp15.ttbr0
-            state.pointee.ttbr1 = cpu.cp15.ttbr1
-            state.pointee.ttbcr = cpu.cp15.ttbcr
-            state.pointee.dacr = cpu.cp15.dacr
-            state.pointee.asid_mix = (asid &* 0x9E37_79B1) >> 20
-            state.pointee.asid_tag = cpu.tlbTagContext
-            state.pointee.privileged = user ? 0 : 1
-            state.pointee.tags = (cpu.tlbTags + privilege * bank, cpu.tlbTags + (2 + privilege) * bank, cpu.tlbTags + (4 + privilege) * bank)
-            state.pointee.pages = (cpu.tlbPages + privilege * bank, cpu.tlbPages + (2 + privilege) * bank, cpu.tlbPages + (4 + privilege) * bank)
-            state.pointee.hosts = (cpu.tlbHosts + privilege * bank, cpu.tlbHosts + (2 + privilege) * bank, cpu.tlbHosts + (4 + privilege) * bank)
-        }
+        if !refillThunks.isEmpty { Self.prepareTLB(tlbState, for: cpu) }
         syncIn()
         context.storeBytes(of: 0, toByteOffset: C.exitITState, as: UInt32.self)
         context.storeBytes(of: 0, toByteOffset: C.exitDeopt, as: UInt32.self)
@@ -611,14 +599,38 @@ final class DBTEngine {
     }
 
 
-    /// the exclusive monitor, the thread ID registers and whether vector
-    /// code may run, into the context
+    /// Both execution engines refill the CPU's own banks, selected again after a mode or ASID change.
+    @inline(__always)
+    static func prepareTLB(_ state: UnsafeMutablePointer<brighton_tlb>, for cpu: ARMv7CPU) {
+        let user = cpu.cpsr.rawValue & ARMv7CPU.modeBitsMask == ARMv7CPU.userModeBits
+        let privilege = user ? 1 : 0
+        let bank = ARMv7CPU.tlbEntries
+        let asid = cpu.cp15.contextID & 0xFF
+        state.pointee.ttbr0 = cpu.cp15.ttbr0
+        state.pointee.ttbr1 = cpu.cp15.ttbr1
+        state.pointee.ttbcr = cpu.cp15.ttbcr
+        state.pointee.dacr = cpu.cp15.dacr
+        state.pointee.asid_mix = (asid &* 0x9E37_79B1) >> 20
+        state.pointee.asid_tag = cpu.tlbTagContext
+        state.pointee.privileged = user ? 0 : 1
+        state.pointee.tags = (cpu.tlbTags + privilege * bank, cpu.tlbTags + (2 + privilege) * bank, cpu.tlbTags + (4 + privilege) * bank)
+        state.pointee.pages = (cpu.tlbPages + privilege * bank, cpu.tlbPages + (2 + privilege) * bank, cpu.tlbPages + (4 + privilege) * bank)
+        state.pointee.hosts = (cpu.tlbHosts + privilege * bank, cpu.tlbHosts + (2 + privilege) * bank, cpu.tlbHosts + (4 + privilege) * bank)
+    }
+
     private func syncIn() {
         let C = Context.self
         let helper = Self.rustInterpreter && !Self.timeInterpreted && !Self.profileInterpreted
             ? unsafeBitCast(brighton_interpret_in_place as @convention(c) (UnsafeMutableRawPointer?, UInt32) -> UInt32, to: UnsafeRawPointer.self)
             : unsafeBitCast(Self.interpretHelper, to: UnsafeRawPointer.self)
         context.storeBytes(of: UInt64(UInt(bitPattern: helper)), toByteOffset: C.interpretHelper, as: UInt64.self)
+        Self.storeSystemState(of: cpu, in: context)
+    }
+
+    /// System registers shared by translated code and the Rust interpreter.
+    @inline(__always)
+    static func storeSystemState(of cpu: ARMv7CPU, in context: UnsafeMutableRawPointer) {
+        let C = Context.self
         let system: UInt32 = (cpu.mmuEnabled ? 1 : 0) | (cpu.irqAsserted ? 2 : 0) | (cpu.fiqAsserted ? 4 : 0)
         context.storeBytes(of: system, toByteOffset: C.systemFlags, as: UInt32.self)
         context.storeBytes(of: cpu.exclusiveMonitorAddress == nil ? 0 : 1, toByteOffset: C.monitorValid, as: UInt32.self)
@@ -647,9 +659,12 @@ final class DBTEngine {
         cpu.cpsr.rawValue = (cpu.cpsr.rawValue & ~Self.controlBits) | (mirrored & Self.controlBits)
     }
 
-    /// the exclusive monitor, back to the CPU (translated code never
-    /// writes the thread ID registers)
     private func syncOut() {
+        Self.loadSystemState(into: cpu, from: context)
+    }
+
+    @inline(__always)
+    static func loadSystemState(into cpu: ARMv7CPU, from context: UnsafeMutableRawPointer) {
         let C = Context.self
         cpu.exclusiveMonitorAddress = context.load(fromByteOffset: C.monitorValid, as: UInt32.self) != 0
             ? context.load(fromByteOffset: C.monitorAddress, as: UInt32.self) : nil

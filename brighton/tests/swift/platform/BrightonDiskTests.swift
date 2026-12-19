@@ -451,6 +451,51 @@ final class BrightonDiskTests: XCTestCase {
         XCTAssertFalse(try RootFilesystemRecipe.makeRoomForCydiaIOS5(in: tight, capacity: RootFilesystemRecipe.cydiaIOS5Room))
     }
 
+    func testSubstrateLaunchdDirectiveMovesToTheTwoLaunchJobsOnly() {
+        let exact = BrightonSubstrateBootstrap.launcherLine
+        XCTAssertNil(BrightonSubstrateBootstrap.remainingLaunchdConf(exact + "\n"))
+        XCTAssertEqual(BrightonSubstrateBootstrap.remainingLaunchdConf("setenv FOO bar\n" + exact + "\nsetenv BAZ qux\n"),
+                       "setenv FOO bar\nsetenv BAZ qux\n")
+        let custom = "bsexec .. /usr/bin/cynject 1 /tmp/other.dylib\n"
+        XCTAssertEqual(BrightonSubstrateBootstrap.remainingLaunchdConf(custom), custom)
+        XCTAssertEqual(BrightonSubstrateBootstrap.injection(nil), BrightonSubstrateBootstrap.library)
+        XCTAssertEqual(BrightonSubstrateBootstrap.injection("/usr/lib/a.dylib"), "/usr/lib/a.dylib:" + BrightonSubstrateBootstrap.library)
+        XCTAssertEqual(BrightonSubstrateBootstrap.injection(BrightonSubstrateBootstrap.library + ":/usr/lib/a.dylib"),
+                       BrightonSubstrateBootstrap.library + ":/usr/lib/a.dylib")
+    }
+
+    func testRepairMovesStockSubstrateInjectionOutOfLaunchdConf() throws {
+        try hfsFixture()
+        let builder = try RootFilesystemBuilder(volume: HFSPlusVolume(source: FileVolumeSource(url: disk)))
+        for path in ["/Library", "/Library/MobileSubstrate", "/Library/Frameworks", "/Library/Frameworks/CydiaSubstrate.framework",
+                     "/Library/Frameworks/CydiaSubstrate.framework/Libraries", "/System", "/System/Library",
+                     "/System/Library/LaunchDaemons", "/private", "/private/etc"] {
+            try builder.addFolder(path, owner: 0, group: 0, mode: 0o755)
+        }
+        try builder.installFile(BrightonSubstrateBootstrap.framework, contents: [1], owner: 0, group: 0, mode: 0o755)
+        try builder.installFile(BrightonSubstrateBootstrap.library, contents: [1], owner: 0, group: 0, mode: 0o755)
+        try builder.installFile(BrightonSubstrateBootstrap.launchdConf, contents: Array((BrightonSubstrateBootstrap.launcherLine + "\n").utf8), owner: 0, group: 0, mode: 0o644)
+        for (index, path) in BrightonSubstrateBootstrap.jobs.enumerated() {
+            let plist = try PropertyListSerialization.data(fromPropertyList: ["Label": "job\(index)", "EnvironmentVariables": ["KEEP": "yes"]], format: .xml, options: 0)
+            try builder.installFile(path, contents: Array(plist), owner: 64, group: 64, mode: 0o644)
+        }
+        XCTAssertTrue(try BrightonSubstrateBootstrap.migrateIfNeeded(in: builder, firmware: .ios6))
+        let rebuilt = directory.appendingPathComponent("rebuilt.hfs")
+        try builder.write(to: rebuilt, freeSpace: 24 << 20)
+        try FileManager.default.removeItem(at: disk)
+        try FileManager.default.moveItem(at: rebuilt, to: disk)
+        let checked = try RootFilesystemBuilder(volume: HFSPlusVolume(source: FileVolumeSource(url: disk)))
+        XCTAssertFalse(checked.contains(BrightonSubstrateBootstrap.launchdConf))
+        for path in BrightonSubstrateBootstrap.jobs {
+            let plist = try PropertyListSerialization.propertyList(from: Data(checked.contents(of: path)), format: nil) as? [String: Any]
+            let environment = plist?["EnvironmentVariables"] as? [String: Any]
+            XCTAssertEqual(environment?["KEEP"] as? String, "yes")
+            XCTAssertEqual(environment?["DYLD_INSERT_LIBRARIES"] as? String, BrightonSubstrateBootstrap.library)
+        }
+        XCTAssertFalse(try BrightonSubstrateBootstrap.migrateIfNeeded(in: checked, firmware: .ios6))
+        XCTAssertTrue(BrightonSubstrateBootstrap.migrated(in: checked, firmware: .ios6))
+    }
+
     func testRepairTurnsOnHostGraphicsOnEveryDisk() throws {
         try checkGraphicsRepair(device: .iPodTouch4)
     }

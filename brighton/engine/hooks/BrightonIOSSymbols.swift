@@ -10,10 +10,10 @@ final class BrightonIOSSymbols {
     /// offset in the lazy binding stream and r2 dyld's `fastBindLazySymbol`
     static let stubEntryAddress: UInt32 = 0x391E_0A86
     static let stubEntrySignature: [UInt8] = [0xBD, 0xE8, 0xF0, 0x40, 0x10, 0x47]
-    /// unmapped ios page below the ios gl slots and call return, only the native function table sees these
-    static let functionBase: UInt32 = 0x2100
+    /// Synthetic addresses adjacent to the native call return.
+    static let functionBase: UInt32 = BrightonIOSCall.callbackRegion + 0x2100
     /// the native functions that stand in for `fastBindLazySymbol` and answer with the address of a function above
-    static let resolverBase: UInt32 = 0x2180
+    static let resolverBase: UInt32 = BrightonIOSCall.callbackRegion + 0x2180
     private static let streamLimit = 160
     private static let headerPages = 4096
 

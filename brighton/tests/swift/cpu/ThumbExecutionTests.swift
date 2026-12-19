@@ -75,6 +75,21 @@ final class ThumbExecutionTests: XCTestCase {
         XCTAssertEqual(cpu.registers[1], 5)
     }
 
+    func testThumbBxPCSkipsPaddingBeforeARMCode() {
+        let cpu = makeThumbCPU(program: [
+            0x4778, 0xDE00, // bx pc; udf (padding)
+            0x002A, 0xE3A0, // mov r0, #42 (ARM)
+        ])
+        cpu.registers.lr = 0x55
+        cpu.step()
+        XCTAssertFalse(cpu.cpsr.thumbState)
+        XCTAssertEqual(cpu.registers.pc, 4)
+        XCTAssertEqual(cpu.registers.lr, 0x55)
+        cpu.step()
+        XCTAssertNil(cpu.lastError)
+        XCTAssertEqual(cpu.registers[0], 42)
+    }
+
     func testItBlockExecutesInstructionWhenConditionHolds() {
         let cpu = makeThumbCPU(program: [
             0x2000, // movs r0, #0   (sets Z)

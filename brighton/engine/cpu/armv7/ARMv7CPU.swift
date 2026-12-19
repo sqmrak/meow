@@ -1,4 +1,6 @@
 import Foundation
+import BrightonRust
+import BrightonJIT
 
 enum CPUError: Error, Equatable {
     case unsupportedInstruction(rawWord: UInt32, address: UInt32)
@@ -53,6 +55,17 @@ final class ARMv7CPU: CPU {
     var dbt: DBTEngine? {
         didSet { dbt?.setStopAddresses(breakpoints.union(nativeFunctions.keys)) }
     }
+
+    #if os(Windows) && arch(x86_64)
+    /// The Windows x64 loop batches interpreted and translated instructions.
+    private static let rustInterpreterLoop = ProcessInfo.processInfo.environment["BRIGHTON_SWIFT_LOOP"] != "1"
+    private lazy var interpreter = InterpreterState(cpu: self)
+    /// Bumped whenever the hook filter changes; the x64 cache resets once before the next batch.
+    fileprivate var nativeFilterGeneration: UInt64 = 0
+    /// Only the two side-effect-free 32-bit counter registers are readable in a batch.
+    var interpreterTimebase: (base: UInt32, instructionsPerTick: UInt32) = (0, 0)
+    #endif
+
     /// iOS functions done natively instead of interpreted. At one of
     /// these addresses, before its first instruction runs, the handler gets
     /// the CPU with the arguments as the caller left them. It returns true
@@ -67,9 +80,18 @@ final class ARMv7CPU: CPU {
     /// asks once per unit, and hashing the pc into the set each time was a
     /// fifth of host time
     private var breakpointFilter = [UInt64](repeating: 0, count: breakpointFilterWords)
+    #if os(Windows) && arch(x86_64)
+    // The first half indexes instruction addresses. The second marks pages
+    // with hooks. The GL slots occupy a dense range on one page; offsets in
+    // unrelated code pages should not cause a return to Swift.
+    private static let breakpointFilterWords = 1024
+    private static let addressFilterWords = breakpointFilterWords / 2
+    #else
     private static let breakpointFilterWords = 64
+    private static let addressFilterWords = breakpointFilterWords
+    #endif
     @inline(__always)
-    private static func breakpointFilterBit(_ address: UInt32) -> Int { Int((address >> 1) & UInt32(breakpointFilterWords * 64 - 1)) }
+    private static func breakpointFilterBit(_ address: UInt32) -> Int { Int((address >> 1) & UInt32(addressFilterWords * 64 - 1)) }
     private(set) var hitBreakpoint: UInt32?
 
     private func rebuildBreakpointFilter() {
@@ -78,7 +100,14 @@ final class ARMv7CPU: CPU {
         for address in breakpoints.union(nativeFunctions.keys) {
             let bit = Self.breakpointFilterBit(address)
             breakpointFilter[bit >> 6] |= 1 << UInt64(bit & 63)
+            #if os(Windows) && arch(x86_64)
+            let page = Self.breakpointFilterBit(address >> 11)
+            breakpointFilter[Self.addressFilterWords + (page >> 6)] |= 1 << UInt64(page & 63)
+            #endif
         }
+        #if os(Windows) && arch(x86_64)
+        nativeFilterGeneration &+= 1
+        #endif
     }
     /// real ios instructions retired so far. Differs from `run(maxUnits:)`'s
     /// unit count once translated code runs, since one translated block is one
@@ -451,6 +480,16 @@ final class ARMv7CPU: CPU {
                     continue
                 }
             }
+            #if os(Windows) && arch(x86_64)
+            if dbt == nil, Self.rustInterpreterLoop, linearMap != nil, let interpreter {
+                let budget = min(UInt64(maxUnits - unitsRun), deadline - current)
+                let result = runRustLoop(interpreter, budget: budget)
+                unitsRun += result.ran
+                // A declined instruction hasn't executed. Handle it here rather
+                // than entering Rust a second time just to decline it again.
+                if !result.deopt { continue }
+            }
+            #endif
             runOneUnit()
             unitsRun += 1
         }
@@ -460,6 +499,120 @@ final class ARMv7CPU: CPU {
     func stop() {
         isRunning = false
     }
+
+    #if os(Windows) && arch(x86_64)
+    /// The same register block and TLB banks as Swift, plus a per-CPU decode
+    /// cache. The CPU owns these buffers for the lifetime of the session.
+    private final class InterpreterState {
+        let context: UnsafeMutableRawPointer
+        let tlb: UnsafeMutablePointer<brighton_tlb>
+        let cache: UnsafeMutableRawPointer
+        private var nativeExecutable: UnsafeMutableRawPointer?
+        private var nativeWritable: UnsafeMutableRawPointer?
+        private var nativeSize = 0
+        var filterGeneration: UInt64 = 0
+
+        init?(cpu: ARMv7CPU) {
+            guard let ram = cpu.ramRange, let host = cpu.hostAddress(ofPhysicalRAM: ram.base) else { return nil }
+            let C = DBTEngine.Context.self
+            context = .allocate(byteCount: C.size, alignment: 64)
+            context.initializeMemory(as: UInt8.self, repeating: 0, count: C.size)
+            let bytes = Int(brighton_interpreter_cache_size())
+            cache = .allocate(byteCount: bytes, alignment: 64)
+            cache.initializeMemory(as: UInt8.self, repeating: 0, count: bytes)
+            tlb = .allocate(capacity: 1)
+            tlb.initialize(to: brighton_tlb())
+            tlb.pointee.entries = UInt32(ARMv7CPU.tlbEntries)
+            tlb.pointee.ram_base = ram.base
+            tlb.pointee.ram_length = ram.length
+            tlb.pointee.ram = host.assumingMemoryBound(to: UInt8.self)
+            context.storeBytes(of: UInt(bitPattern: cpu.registers.storage), toByteOffset: C.registers, as: UInt.self)
+            context.storeBytes(of: UInt(bitPattern: tlb), toByteOffset: C.tlb, as: UInt.self)
+            if ProcessInfo.processInfo.environment["BRIGHTON_NO_X64_BACKEND"] != "1" {
+                // Keep system and shared-library blocks across app launches.
+                // Fall back to a smaller mapping on memory-constrained hosts.
+                for size in [128 << 20, 64 << 20] {
+                    var writable: UnsafeMutableRawPointer?
+                    var mode = BrightonJITModeNone
+                    guard let executable = brighton_jit_allocate(size, &writable, &mode), let writable else { continue }
+                    if brighton_x64_init(cache, executable, writable, size, brighton_jit_invalidate) != 0 {
+                        nativeExecutable = executable
+                        nativeWritable = writable
+                        nativeSize = size
+                        break
+                    }
+                    _ = brighton_jit_release(executable, writable, size)
+                }
+            }
+            filterGeneration = cpu.nativeFilterGeneration
+        }
+
+        deinit {
+            if let executable = nativeExecutable, let writable = nativeWritable {
+                _ = brighton_jit_release(executable, writable, nativeSize)
+            }
+            tlb.deinitialize(count: 1)
+            tlb.deallocate()
+            cache.deallocate()
+            context.deallocate()
+        }
+
+        var nativeEnabled: Bool { nativeExecutable != nil }
+
+        var nativeStatistics: [UInt64]? {
+            guard nativeEnabled else { return nil }
+            var values = [UInt64](repeating: 0, count: 6)
+            brighton_x64_statistics(cache, &values)
+            return values
+        }
+
+        func resetNativeCache() {
+            if nativeExecutable != nil { brighton_x64_reset(cache) }
+        }
+    }
+
+    // Read once on the creating thread before another thread can run the CPU.
+    var x64Available: Bool {
+        Self.rustInterpreterLoop && linearMap != nil && interpreter?.nativeEnabled == true
+    }
+
+    func x64Statistics() -> [UInt64]? {
+        guard x64Available else { return nil }
+        return interpreter?.nativeStatistics
+    }
+
+    private func runRustLoop(_ state: InterpreterState, budget: UInt64) -> (ran: Int, deopt: Bool) {
+        let C = DBTEngine.Context.self
+        let context = state.context
+        if state.filterGeneration != nativeFilterGeneration {
+            state.filterGeneration = nativeFilterGeneration
+            state.resetNativeCache()
+        }
+        let deviceLimit = nextDeviceEventAt == .max ? UInt64.max : nextDeviceEventAt &- idleInstructionsSkipped
+        let limit = min(deviceLimit, retiredInstructionCount &+ budget)
+        context.storeBytes(of: cpsr.rawValue & 0xF000_0000, toByteOffset: C.nzcv, as: UInt32.self)
+        context.storeBytes(of: cpsr.thumbState ? 1 : 0, toByteOffset: C.thumb, as: UInt32.self)
+        context.storeBytes(of: retiredInstructionCount, toByteOffset: C.retired, as: UInt64.self)
+        context.storeBytes(of: limit, toByteOffset: C.limit, as: UInt64.self)
+        context.storeBytes(of: UInt32(itState), toByteOffset: C.exitITState, as: UInt32.self)
+        DBTEngine.storeSystemState(of: self, in: context)
+        DBTEngine.prepareTLB(state.tlb, for: self)
+        state.tlb.pointee.code_pages = codePageBitmap.map { UnsafePointer($0) }
+        markASIDUsed()
+        let ran = breakpointFilter.withUnsafeBufferPointer {
+            brighton_interpret_loop(context, UInt32(min(budget, 8192)), $0.baseAddress, state.cache,
+                                     virtualTime, interpreterTimebase.base, interpreterTimebase.instructionsPerTick)
+        }
+        if ran == 0 { return (0, true) }
+        DBTEngine.loadSystemState(into: self, from: context)
+        let nzcv = context.load(fromByteOffset: C.nzcv, as: UInt32.self)
+        cpsr.rawValue = context.load(fromByteOffset: C.cpsrControl, as: UInt32.self) | nzcv
+        cpsr.thumbState = context.load(fromByteOffset: C.thumb, as: UInt32.self) != 0
+        itState = UInt8(truncatingIfNeeded: context.load(fromByteOffset: C.exitITState, as: UInt32.self))
+        retiredInstructionCount = context.load(fromByteOffset: C.retired, as: UInt64.self)
+        return (Int(ran), context.load(fromByteOffset: C.exitDeopt, as: UInt32.self) != 0)
+    }
+    #endif
 
     /// the kernel's linear map of DRAM: XNU maps all of it contiguously from `virtBase` (see
     /// `IOSMemoryLayout`), so `ramPointer` can serve its physical accesses straight from host memory

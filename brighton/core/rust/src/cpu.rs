@@ -27,8 +27,29 @@ pub enum Instruction {
     Shift { kind: u32, flags: bool, rd: u32, rn: u32, rs: u32 },
     /// mul: flags are n and z, c and v stay
     Multiply { rd: u32, rn: u32, rm: u32, flags: bool },
-    /// sxth, sxtb, uxth, uxtb of rm rotated right by `rotate` bytes
-    Extend { rd: u32, rm: u32, signed: bool, half: bool, rotate: u32 },
+    MultiplyAdd { rd: u32, rn: u32, rm: u32, ra: u32, flags: bool },
+    /// mls: ra - rn * rm
+    MultiplySubtract { rd: u32, rn: u32, rm: u32, ra: u32 },
+    /// smmul: high 32 bits of the signed product
+    MultiplyHighSigned { rd: u32, rn: u32, rm: u32 },
+    /// pkhbt (top false: low half of rn, high half of rm << shift) or
+    /// pkhtb (top true: high half of rn, low half of rm asr shift; 0 means 32)
+    PackHalfword { top: bool, rd: u32, rn: u32, rm: u32, amount: u32 },
+    MultiplyLong { lo: u32, hi: u32, rn: u32, rm: u32, signed: bool, accumulate: bool, flags: bool },
+    AluRegisterShift { op: u32, flags: bool, rd: u32, rn: u32, rm: u32, kind: u32, rs: u32 },
+    Uqsub8 { rd: u32, rn: u32, rm: u32 },
+    /// bfi or, with rn == 15, bfc
+    Insert { rd: u32, rn: u32, lsb: u32, mask: u32 },
+    /// Thumb-2 names both data registers explicitly and permits a word offset.
+    Exclusive { load: bool, width: u32, rn: u32, rt: u32, rt2: u32, rd: u32, offset: u32 },
+    ClearExclusive,
+    TableBranch { rn: u32, rm: u32, half: bool },
+    /// Interpreter only: ARM encoding, including the remapped Thumb-2 forms.
+    Vector { word: u32 },
+    /// Extend the rotated byte or halfword, optionally adding rn (15 means no add).
+    /// byte16 extends bytes 0 and 2 separately into the two halfwords and
+    /// adds rn's halfwords independently (SXTB16/UXTB16/SXTAB16/UXTAB16).
+    Extend { rd: u32, rn: u32, rm: u32, signed: bool, half: bool, byte16: bool, rotate: u32 },
     /// 0 rev, 1 rev16, 2 revsh, 3 rbit, 4 clz
     Reverse { rd: u32, rm: u32, kind: u32 },
     BitField { rd: u32, rn: u32, lsb: u32, width: u32, signed: bool },
@@ -57,6 +78,22 @@ pub fn decode_arm(word: u32, pc: u32) -> Option<(Instruction, u32)> {
     let condition = word >> 28;
     let body = word & 0x0fff_ffff;
     if condition == 15 {
+        // BLX (immediate): bits27-25=101, H at bit24, switches to Thumb.
+        // The target is marked with bit 0 so Branch handlers can tell it
+        // from ordinary aligned branches.
+        if word & 0xfe00_0000 == 0xfa00_0000 {
+            let h = (word >> 24) & 1;
+            let imm24 = word & 0x00ff_ffff;
+            let offset = (((imm24 << 2) | (h << 1)) as i32) << 6 >> 6;
+            let target = ((pc.wrapping_add(8) & !3).wrapping_add(offset as u32)) | 1;
+            return Some((Instruction::Branch { target, link: true, arm: false }, 14));
+        }
+        // As for Thumb-2, a single interpreter CPU observes memory operations in order.
+        if word == 0xf57f_f01f { return Some((Instruction::ClearExclusive, 14)); }
+        if matches!(word & 0xffff_fff0, 0xf57f_f040 | 0xf57f_f050 | 0xf57f_f060) ||
+            word & 0xff30_f000 == 0xf510_f000 { // PLD (immediate)
+            return Some((Instruction::Nop, 14));
+        }
         // cps with a mode: imod 00 names no mask bit, 10 clears the named ones, 11 sets them, 01 is reserved
         if word & 0xfff3_fe20 == 0xf102_0000 {
             let bits = word & 0x1c0;
@@ -77,6 +114,9 @@ pub fn decode_arm(word: u32, pc: u32) -> Option<(Instruction, u32)> {
     }
     let rd = (word >> 12) & 15;
     let rn = (word >> 16) & 15;
+    if body & 0x0fff_fff0 == 0x01a0_f000 { // MOV pc, Rm interworks like BX on ARMv7
+        return Some((Instruction::Exchange { rm: word & 15, link: false }, condition));
+    }
     if body & 0x0fff_fff0 == 0x012f_ff10 || body & 0x0fff_fff0 == 0x012f_ff30 {
         return Some((Instruction::Exchange { rm: word & 15, link: body & 0x20 != 0 }, condition));
     }
@@ -90,10 +130,10 @@ pub fn decode_arm(word: u32, pc: u32) -> Option<(Instruction, u32)> {
     if body & 0x0fbf_0fff == 0x010f_0000 && rd != 15 {
         return Some((if word & (1 << 22) != 0 { Instruction::MrsSaved { rd } } else { Instruction::Mrs { rd } }, condition));
     }
-    // sxtb, sxth, uxtb and uxth with a rotation, not the accumulating or 16-bit lane forms
-    if word & 0x0f8f_03f0 == 0x068f_0070 && matches!((word >> 20) & 7, 2 | 3 | 6 | 7) && rd != 15 && word & 15 != 15 {
+    // SXTB, SXTH, UXTB, UXTH and their accumulating forms.
+    if word & 0x0f80_03f0 == 0x0680_0070 && matches!((word >> 20) & 7, 2 | 3 | 6 | 7) && rd != 15 && word & 15 != 15 {
         let op = (word >> 20) & 7;
-        return Some((Instruction::Extend { rd, rm: word & 15, signed: op < 4, half: op & 1 != 0, rotate: (word >> 10) & 3 }, condition));
+        return Some((Instruction::Extend { rd, rn, rm: word & 15, signed: op < 4, half: op & 1 != 0, byte16: false, rotate: (word >> 10) & 3 }, condition));
     }
     if body & 0x0db0_f000 == 0x0120_f000 {
         let saved = word & (1 << 22) != 0;
@@ -115,6 +155,63 @@ pub fn decode_arm(word: u32, pc: u32) -> Option<(Instruction, u32)> {
     if body & 0x0f00_0010 == 0x0e00_0010 {
         return Some((Instruction::Coprocessor { load: word & (1 << 20) != 0, cp: (word >> 8) & 15,
             opc1: (word >> 21) & 7, crn: rn, crm: word & 15, opc2: (word >> 5) & 7, rt: rd }, condition));
+    }
+    let (rm, rs) = (word & 15, word >> 8 & 15);
+    // ARM media BFI/BFC and UBFX. Bit 4 is 1 for media and 0 for the
+    // register-offset load/store space that shares bits 27:21.
+    if body & 0x0fe0_0000 == 0x07c0_0000 && word & 0x10 != 0 {
+        let msb = (word >> 16) & 31;
+        let lsb = (word >> 7) & 31;
+        let source = word & 15;
+        let target = (word >> 12) & 15;
+        if msb < lsb { return None; }
+        let mask = (u32::MAX << lsb) & (u32::MAX >> (31 - msb));
+        return Some((Instruction::Insert { rd: target, rn: source, lsb, mask }, condition));
+    }
+    if body & 0x0fe0_0000 == 0x07e0_0000 && (word >> 4) & 7 == 5 {
+        let width_minus_one = (word >> 16) & 31;
+        let lsb = (word >> 7) & 31;
+        let source = word & 15;
+        if lsb + width_minus_one >= 32 { return None; }
+        return Some((Instruction::BitField { rd, rn: source, lsb, width: width_minus_one + 1, signed: false }, condition));
+    }
+    if body & 0x0f00_00f0 == 0x0100_0090 {
+        // Exclude SWP and the reserved register combinations.
+        let load = word & (1 << 20) != 0;
+        if word & (1 << 23) == 0 || rn == 15 || rd == 15 || rs != 15 || load != (rm == 15) { return None; }
+        let rt = if load { rd } else { rm };
+        let width = [4, 8, 1, 2][(word >> 21 & 3) as usize];
+        if width == 8 && (rt & 1 != 0 || rt >= 14) || !load && (rd == rn || rd == rt || width == 8 && rd == rt + 1) { return None; }
+        return Some((Instruction::Exclusive { load, width, rn, rt, rt2: rt + 1, rd, offset: 0 }, condition));
+    }
+    if rm != 15 && rd != 15 {
+        match body & 0x0fff_0ff0 {
+            0x016f_0f10 => return Some((Instruction::Reverse { rd, rm, kind: 4 }, condition)), // CLZ
+            0x06bf_0f30 => return Some((Instruction::Reverse { rd, rm, kind: 0 }, condition)), // REV
+            _ => {}
+        }
+        if body & 0x0ff0_0ff0 == 0x0660_0ff0 && rn != 15 {
+            return Some((Instruction::Uqsub8 { rd, rn, rm }, condition));
+        }
+    }
+    // Register shifts (MOV with Rs) and MUL share their execution with Thumb.
+    if rm != 15 && rs != 15 {
+        if body & 0x0fef_0090 == 0x01a0_0010 && rd != 15 {
+            return Some((Instruction::Shift { kind: word >> 5 & 3, flags: word & (1 << 20) != 0, rd, rn: rm, rs }, condition));
+        }
+        if body & 0x0fe0_f0f0 == 0x0000_0090 && rn != 15 {
+            return Some((Instruction::Multiply { rd: rn, rn: rm, rm: rs, flags: word & (1 << 20) != 0 }, condition));
+        }
+        if body & 0x0fe0_00f0 == 0x0020_0090 && rn != 15 && rd != 15 {
+            return Some((Instruction::MultiplyAdd { rd: rn, rn: rm, rm: rs, ra: rd, flags: word & (1 << 20) != 0 }, condition));
+        }
+        if body & 0x0f80_00f0 == 0x0080_0090 && rn != 15 && rd != 15 && rn != rd {
+            return Some((Instruction::MultiplyLong { lo: rd, hi: rn, rn: rm, rm: rs, signed: word & (1 << 22) != 0,
+                accumulate: word & (1 << 21) != 0, flags: word & (1 << 20) != 0 }, condition));
+        }
+        if body & 0x0ff0_00f0 == 0x0060_0090 {
+            return Some((Instruction::MultiplySubtract { rd: rn, rn: rm, rm: rs, ra: rd }, condition));
+        }
     }
     // ldr and str with an immediate offset, or a register shifted by a constant
     // a word load into pc is a branch that interworks
@@ -173,16 +270,20 @@ pub fn decode_arm(word: u32, pc: u32) -> Option<(Instruction, u32)> {
     if word & 0x0c00_0000 != 0 { return None; }
     let op = (word >> 21) & 15;
     let flags = word & (1 << 20) != 0;
-    if (8..=11).contains(&op) && !flags || rd == 15 && !(8..=11).contains(&op) && !flags { return None; }
+    if (8..=11).contains(&op) && !flags { return None; }
+    // rd == 15 without S is ALUWritePC (an interworking branch), handled below.
     let operand = if word & (1 << 25) != 0 {
         let rotate = ((word >> 8) & 15) * 2;
         let value = (word & 255).rotate_right(rotate);
         Operand::Immediate(value, if rotate != 0 { Some(value >> 31 != 0) } else { None })
     } else {
-        if word & 0x10 != 0 { return None; }
+        if word & 0x10 != 0 {
+            if word & 0x80 != 0 || rn == 15 || rd == 15 || rm == 15 || rs == 15 { return None; }
+            return Some((Instruction::AluRegisterShift { op, flags, rd, rn, rm, kind: word >> 5 & 3, rs }, condition));
+        }
         Operand::Register(word & 15, (word >> 5) & 3, (word >> 7) & 31)
     };
-    if rd == 15 && !(8..=11).contains(&op) { return Some((Instruction::ReturnAlu { op, rn, operand }, condition)); }
+    if rd == 15 && !(8..=11).contains(&op) && flags { return Some((Instruction::ReturnAlu { op, rn, operand }, condition)); }
     Some((Instruction::Alu { op, flags, rd, rn, operand }, condition))
 }
 
@@ -217,6 +318,10 @@ pub fn decode_thumb(word: u16, pc: u32) -> Option<(Instruction, u32)> {
     if word & 0xf000 == 0xd000 && (word >> 8) & 15 < 14 {
         let offset = ((word << 24) as i32 >> 23) as u32;
         return Some((Instruction::Branch { target: operand_pc.wrapping_add(offset), link: false, arm: false }, (word >> 8) & 15));
+    }
+    if word == 0x4778 {
+        // BX pc in a Thumb-to-ARM veneer reads the architectural PC.
+        return Some((Instruction::Branch { target: operand_pc, link: false, arm: true }, 14));
     }
     if word & 0xff00 == 0x4700 {
         return Some((Instruction::Exchange { rm: (word >> 3) & 15, link: word & 0x80 != 0 }, 14));
@@ -290,7 +395,7 @@ pub fn decode_thumb(word: u16, pc: u32) -> Option<(Instruction, u32)> {
     }
     if word & 0xff00 == 0xb200 {
         let op = (word >> 6) & 3;
-        return Some((Instruction::Extend { rd, rm: rn, signed: op < 2, half: op & 1 == 0, rotate: 0 }, 14));
+        return Some((Instruction::Extend { rd, rn: 15, rm: rn, signed: op < 2, half: op & 1 == 0, byte16: false, rotate: 0 }, 14));
     }
     if word & 0xfe00 == 0xb400 || word & 0xfe00 == 0xbc00 {
         let load = word & 0x800 != 0;
@@ -379,6 +484,12 @@ pub fn decode_thumb32(first: u16, second: u16, pc: u32) -> Option<(Instruction, 
             0 => Some((Instruction::Alu { op: 4, flags: false, rd, rn, operand: Operand::Immediate(imm12, None) }, 14)),
             10 => Some((Instruction::Alu { op: 2, flags: false, rd, rn, operand: Operand::Immediate(imm12, None) }, 14)),
             op @ (4 | 12) => Some((Instruction::Wide { rd, value: (hw1 & 15) << 12 | imm12, top: op == 12 }, 14)),
+            22 if hw1 & 0x400 == 0 && hw2 & 0x20 == 0 => {
+                let (lsb, msb) = (((hw2 >> 12) & 7) << 2 | (hw2 >> 6) & 3, hw2 & 31);
+                if msb < lsb || rd == 13 || rn == 13 { return None; }
+                let mask = (u32::MAX << lsb) & (u32::MAX >> (31 - msb));
+                Some((Instruction::Insert { rd, rn, lsb, mask }, 14))
+            }
             op @ (20 | 28) => {
                 let (lsb, width) = (((hw2 >> 12) & 7) << 2 | (hw2 >> 6) & 3, (hw2 & 31) + 1);
                 if hw1 & 0x400 != 0 || hw2 & 0x20 != 0 || rn == 15 || lsb + width > 32 { return None; }
@@ -391,13 +502,18 @@ pub fn decode_thumb32(first: u16, second: u16, pc: u32) -> Option<(Instruction, 
         let flags = hw1 & 0x10 != 0;
         let rm = hw2 & 15;
         if hw2 & 0x8000 != 0 || rm == 15 { return None; }
-        let alu = thumb_alu((hw1 >> 5) & 15, flags, rd, rn)?;
         let (kind, amount) = ((hw2 >> 4) & 3, ((hw2 >> 12) & 7) << 2 | (hw2 >> 6) & 3);
+        if (hw1 >> 5) & 15 == 6 && hw2 & 0x10 == 0 {
+            return Some((Instruction::PackHalfword { top: hw2 & 0x20 != 0, rd, rn, rm, amount }, 14));
+        }
+        let alu = thumb_alu((hw1 >> 5) & 15, flags, rd, rn)?;
         return Some((Instruction::Alu { op: alu, flags: flags || (8..=11).contains(&alu), rd, rn, operand: Operand::Register(rm, kind, amount) }, 14));
     }
     if hw1 & 0xfe00 == 0xf800 {
         let (signed, size, load, rt) = (hw1 & 0x100 != 0, (hw1 >> 5) & 3, hw1 & 0x10 != 0, hw2 >> 12);
-        // rt 15 is a word load into pc, a branch that interworks, or a preload hint
+        // As in ThumbDecoder, byte and halfword loads to PC are PLD/PLI
+        // or reserved hints. They don't touch memory or fault on a bad address.
+        if load && rt == 15 && size < 2 { return Some((Instruction::Nop, 14)); }
         if size == 3 || signed && (!load || size == 2) || rt == 15 && (!load || size != 2) { return None; }
         let width = 1 << size;
         let single = |offset, add, pre, writeback| Some((Instruction::Memory { load, width, signed, rn, rt, rt2: 0, offset, add, pre, writeback }, 14));
@@ -422,6 +538,28 @@ pub fn decode_thumb32(first: u16, second: u16, pc: u32) -> Option<(Instruction, 
         if load && list & 0xc000 == 0xc000 || !load && list & 0x8000 != 0 || writeback && list & (1 << rn) != 0 { return None; }
         return Some((Instruction::Multiple { load, rn, list, increment: kind == 1, before: kind == 2, writeback }, 14));
     }
+    // P=W=0 encodes exclusives or a table branch, not a doubleword transfer.
+    if hw1 & 0xfff0 == 0xe8d0 && hw2 & 0xffe0 == 0xf000 {
+        let rm = hw2 & 15;
+        if rm == 13 || rm == 15 || rn == 13 { return None; }
+        return Some((Instruction::TableBranch { rn, rm, half: hw2 & 16 != 0 }, 14));
+    }
+    if hw1 & 0xff60 == 0xe840 {
+        let load = hw1 & 16 != 0;
+        let rt = hw2 >> 12;
+        let field = hw2 >> 8 & 15;
+        let (width, rt2, rd, offset) = if hw1 & 128 == 0 {
+            (4, 0, field, (hw2 & 255) * 4)
+        } else {
+            let width = match hw2 >> 4 & 15 {
+                4 if field == 15 => 1, 5 if field == 15 => 2, 7 => 8, _ => return None,
+            };
+            (width, field, hw2 & 15, 0)
+        };
+        if rn == 15 || matches!(rt, 13 | 15) || width == 8 && (matches!(rt2, 13 | 15) || rt2 == rt) ||
+            load && rd != 15 || !load && (matches!(rd, 13 | 15) || rd == rn || rd == rt || width == 8 && rd == rt2) { return None; }
+        return Some((Instruction::Exclusive { load, width, rn, rt, rt2, rd, offset }, 14));
+    }
     if hw1 & 0xfe40 == 0xe840 && hw1 & 0x120 != 0 {
         let (pre, add, writeback, load) = (hw1 & 0x100 != 0, hw1 & 0x80 != 0, hw1 & 0x20 != 0, hw1 & 0x10 != 0);
         let (rt, rt2) = (hw2 >> 12, (hw2 >> 8) & 15);
@@ -431,13 +569,14 @@ pub fn decode_thumb32(first: u16, second: u16, pc: u32) -> Option<(Instruction, 
     }
     let rm = hw2 & 15;
     if hw1 & 0xff80 == 0xfa00 && hw2 & 0xf0f0 == 0xf000 {
-        if rd >= 13 || rn >= 13 || rm >= 13 { return None; }
+        if [rd, rn, rm].iter().any(|&r| r == 13 || r == 15) { return None; }
         return Some((Instruction::Shift { kind: (hw1 >> 5) & 3, flags: hw1 & 0x10 != 0, rd, rn, rs: rm }, 14));
     }
-    if hw1 & 0xff8f == 0xfa0f && hw2 & 0xf0c0 == 0xf080 {
+    if hw1 & 0xff80 == 0xfa00 && hw2 & 0xf0c0 == 0xf080 {
         let op = (hw1 >> 4) & 7;
-        if rd >= 13 || rm >= 13 || !matches!(op, 0 | 1 | 4 | 5) { return None; }
-        return Some((Instruction::Extend { rd, rm, signed: op & 1 == 0, half: op < 4, rotate: (hw2 >> 4) & 3 }, 14));
+        if matches!(rd, 13 | 15) || matches!(rm, 13 | 15) || rn == 13 || !matches!(op, 0..=5) { return None; }
+        return Some((Instruction::Extend { rd, rn, rm, signed: op & 1 == 0, half: op < 2,
+            byte16: op == 2 || op == 3, rotate: (hw2 >> 4) & 3 }, 14));
     }
     // rev, rev16, rbit and revsh at fa9x, clz at fabx: rm is written twice
     if (hw1 & 0xfff0 == 0xfa90 || hw1 & 0xfff0 == 0xfab0) && hw2 & 0xf0c0 == 0xf080 && rm == rn {
@@ -445,11 +584,32 @@ pub fn decode_thumb32(first: u16, second: u16, pc: u32) -> Option<(Instruction, 
         if rd >= 13 || rm >= 13 { return None; }
         return Some((Instruction::Reverse { rd, rm, kind }, 14));
     }
-    if hw1 & 0xfff0 == 0xfb00 && hw2 & 0xf0f0 == 0xf000 {
-        if rd >= 13 || rn >= 13 || rm >= 13 { return None; }
-        return Some((Instruction::Multiply { rd, rn, rm, flags: false }, 14));
+    if matches!(hw1 & 0xfff0, 0xfb00 | 0xfb80 | 0xfba0 | 0xfbc0 | 0xfbe0) && hw2 & 0xf0 == 0 {
+        if [rd, rn, rm].iter().any(|&r| r == 13 || r == 15) { return None; }
+        let ra = hw2 >> 12;
+        if ra == 13 { return None; }
+        if hw1 & 0x80 != 0 {
+            if ra == 15 || ra == rd { return None; }
+            return Some((Instruction::MultiplyLong { lo: ra, hi: rd, rn, rm,
+                signed: hw1 & 32 == 0, accumulate: hw1 & 64 != 0, flags: false }, 14));
+        }
+        return Some((if ra == 15 { Instruction::Multiply { rd, rn, rm, flags: false } }
+            else { Instruction::MultiplyAdd { rd, rn, rm, ra, flags: false } }, 14));
+    }
+    if hw1 & 0xfff0 == 0xfb00 && hw2 & 0xf0 == 0x10 {
+        if [rd, rn, rm].iter().any(|&r| r == 13 || r == 15) || hw2 >> 12 == 13 { return None; }
+        return Some((Instruction::MultiplySubtract { rd, rn, rm, ra: hw2 >> 12 }, 14));
+    }
+    if hw1 & 0xfff0 == 0xfb50 && hw2 & 0xf0f0 == 0xf000 {
+        if [rd, rn, rm].iter().any(|&r| r == 13 || r == 15) { return None; }
+        return Some((Instruction::MultiplyHighSigned { rd, rn, rm }, 14));
     }
     None
+}
+
+/// ITAdvance, as in ARMv7CPU.advanceThumbITState
+pub fn advance_it(state: u32) -> u32 {
+    if state & 7 == 0 { 0 } else { (state & 0xe0) | ((state << 1) & 0x1f) }
 }
 
 /// a 16-bit instruction inside an it block: everything but the compares leaves the flags alone

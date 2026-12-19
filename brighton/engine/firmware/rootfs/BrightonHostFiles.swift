@@ -12,6 +12,13 @@ func brightonHostError(_ code: UInt32) -> Error {
     #endif
 }
 
+func brightonRegularFileSize(_ url: URL) throws -> UInt64? {
+    // URL.resourceValues overflows on large disk images in Windows Foundation.
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    guard attributes[.type] as? FileAttributeType == .typeRegular else { return nil }
+    return (attributes[.size] as? NSNumber)?.uint64Value
+}
+
 func brightonReplaceHostFile(_ source: URL, _ destination: URL) throws {
     var error: UInt32 = 0
     let result = source.path.withCString { from in

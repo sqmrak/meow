@@ -15,7 +15,7 @@ click **Install iOS 6 with Cydia** to prepare and boot the guest. the guest crea
 
 the ssh terminal connects when the guest is ready. it uses the default brighton login on a new disk. use **Reconnect** for an interactive login if the password changed. logs are in the storage directory as `brighton.log` and `brighton-install.log`.
 
-on windows, keep `curl.exe` and the openssh client on PATH. the bundle supplies python for guest preparation.
+on windows, keep `curl.exe` and the openssh client on PATH. the bundle supplies python for guest preparation. Brighton uses Vulkan through ANGLE; `brighton.log` shows the graphics device in use.
 
 ## build from source on linux
 
@@ -47,7 +47,11 @@ stop the guest before copying the storage directory.
 
 ## install packages
 
-use **Install…**, drop ipa or deb files on the window, or select a built package in the inspector and click **Install in Brighton**. packages install one at a time. a stopped guest can take an ipa through the disk editor. a deb starts the guest if needed and waits for cydia before installing. a running guest uses `brighton_ctl` over loopback ssh.
+use **Install…**, drop ipa or deb files on the window, or select a built package in the inspector and click **Install in Brighton**. `.deb` files chosen together are uploaded and installed in one `dpkg` transaction after checking their dependencies and archives against a private copy of the dpkg database; the panel lists missing dependencies without changing the guest, and the original package files are never edited. each `.ipa` is installed on its own, and a later selection is a separate installation job. a stopped guest can take an ipa through the disk editor. a deb starts the guest if needed and waits for cydia before installing. a running guest uses `brighton_ctl` over loopback ssh.
+
+on iOS 6, a stock Cydia Substrate install is moved from the global `/etc/launchd.conf` injection to the SpringBoard and mediaserverd launch jobs on the next start. sandboxed daemons and apps then stop trying to load `/Library/MobileSubstrate/MobileSubstrate.dylib` from outside their container; the installed package files are unchanged.
+
+on Windows x64, iOS 6 screen recording uses the Windows Media Foundation H.264 encoder through the VideoToolbox bridge. The bridge encodes the current composited display frame, so a repeated capture client's `UIGetScreenImage` request reuses one screen image and skips its redundant 640×960 bitmap draw. Recordings remain in the guest Photos library as MP4 files.
 
 see [brighton mcp](../mcp/README.md) for the ios screen, session log and ssh probes from an agent.
 
@@ -91,7 +95,7 @@ py -3 gui/packaging/build-desktop.py --target windows-arm64 `
     --license "$env:BRIGHTON_SDK_ROOT/angle-windows-arm64/LICENSE"
 ```
 
-the angle sdk has headers under `include/`. on macos the dylibs live in `lib/`. on windows the import libraries live in `lib/` and the dlls in `bin/`. the zlib sdk follows the same windows layout and supplies `lib/z.lib`.
+the angle sdk has headers under `include/`. on macos the dylibs live in `lib/`. on windows the import libraries live in `lib/` and the dlls in `bin/`. use a [Vulkan-enabled Windows ANGLE runtime](../brighton/windows/README.md#graphics). the zlib sdk follows the same windows layout and supplies `lib/z.lib`.
 
 sources for the build inputs are [swift for macos](https://www.swift.org/install/macos/), [swift for windows](https://www.swift.org/install/windows/manual/), [angle-libs a96fca8](https://github.com/yorickreum/angle-libs/releases/tag/a96fca8), [zlib](https://zlib.net/) and [python 3.14.9](https://www.python.org/downloads/release/python-3149/).
 

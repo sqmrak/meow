@@ -1,6 +1,6 @@
 //! decodes guest instructions and emits host code for Swift to place
 
-use crate::cpu::{decode_arm, decode_thumb, decode_thumb32, inside_it, Instruction, Operand, ORN};
+use crate::cpu::{advance_it, decode_arm, decode_thumb, decode_thumb32, inside_it, Instruction, Operand, ORN};
 
 #[repr(C)]
 pub struct CompileConfig {
@@ -365,8 +365,11 @@ impl Emitter<'_> {
             }
             Instruction::Branch { target, link, arm } => {
                 if link { self.constant(0, next | self.config.thumb); self.store(0, 19, 56); }
-                if arm { self.constant(0, target); self.constant(1, 0); self.jump_dynamic(count + 1); }
-                else { self.exit(target, count + 1, false); }
+                if arm || target & 1 != 0 {
+                    self.constant(0, target & !1);
+                    self.constant(1, if arm { 0 } else { target & 1 });
+                    self.jump_dynamic(count + 1);
+                } else { self.exit(target, count + 1, false); }
                 // keep translating the fallthrough of a conditional branch
                 return Some(!conditional);
             }
@@ -565,7 +568,8 @@ impl Emitter<'_> {
                 if flags { self.word(0xd53b_420d); self.result_flags(); }
                 self.store(2, 19, rd * 4);
             }
-            Instruction::Extend { rd, rm, signed, half, rotate } => {
+            Instruction::Extend { rd, rn, rm, signed, half, byte16, rotate } => {
+                if byte16 || rn != 15 { return None; }
                 self.load(0, 19, rm * 4);
                 if rotate != 0 { self.shifted(0, 0, 3, rotate * 8); }
                 self.word(match (signed, half) { (true, true) => 0x1300_3c00, (true, false) => 0x1300_1c00, (false, true) => 0x5300_3c00, _ => 0x5300_1c00 });
@@ -586,6 +590,12 @@ impl Emitter<'_> {
                 self.store(0, 19, rd * 4);
             }
             Instruction::ChangeMode { .. } | Instruction::UserMultiple { .. } => self.interpret(pc, next, count),
+            // The Swift translator already handles these blocks on arm64.
+            Instruction::Exclusive { .. } | Instruction::ClearExclusive | Instruction::AluRegisterShift { .. } |
+            Instruction::MultiplyAdd { .. } | Instruction::MultiplySubtract { .. } |
+            Instruction::MultiplyHighSigned { .. } | Instruction::PackHalfword { .. } |
+            Instruction::MultiplyLong { .. } | Instruction::Insert { .. } |
+            Instruction::Uqsub8 { .. } | Instruction::TableBranch { .. } | Instruction::Vector { .. } => return None,
             Instruction::ReturnAlu { .. } | Instruction::ReturnMultiple { .. } => {
                 // an explicit exit covers returns the interpreter declines
                 self.interpret(pc, next, count);
@@ -684,11 +694,6 @@ fn changes_pc(instruction: Instruction) -> bool {
         Instruction::Alu { op, rd, .. } => rd == 15 && !(8..=11).contains(&op),
         _ => false,
     }
-}
-
-/// itstate after one instruction of the block, the interpreter's advanceThumbITState
-fn advance_it(state: u32) -> u32 {
-    if state & 7 == 0 { 0 } else { (state & 0xe0) | ((state << 1) & 0x1f) }
 }
 
 #[cfg(test)]

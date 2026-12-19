@@ -341,6 +341,11 @@ static int run(struct screen *screen, uint64_t token, FILE *wire, int dimensions
         uint64_t retired, time;
         if (brighton_session_snapshot(token, &state, &retired, &time, &jit)) return -1;
         if (state == BRIGHTON_IOS_SHUT_DOWN || state == BRIGHTON_IOS_STOPPED) return 0;
+        /* Like shutdown, a guest reboot ends this session and closes its SSH forward. */
+        if (state == BRIGHTON_IOS_RESTARTING) {
+            fprintf(stderr, "Brighton: iOS requested a restart\n");
+            return 0;
+        }
         if (state == BRIGHTON_IOS_PANICKED || state == BRIGHTON_IOS_HALTED) return -1;
         if (performance && sample_performance(&sample, now, retired)) {
             fprintf(stderr, "Brighton: could not read process CPU time\n");
@@ -390,9 +395,17 @@ static int desktop_main(int argc, char **argv) {
     uint64_t token = 0;
     int failed = 1;
     if (screen_open(&screen)) {
+#ifdef _WIN32
+        fprintf(stderr, "Brighton: EGL setup failed (0x%x); check the Vulkan driver and Vulkan-enabled ANGLE libraries\n", eglGetError());
+#else
         fprintf(stderr, "Brighton: EGL setup failed (0x%x)\n", eglGetError());
+#endif
         goto done;
     }
+#ifdef _WIN32
+    const GLubyte *renderer = glGetString(GL_RENDERER);
+    if (renderer) fprintf(stderr, "Brighton: %s\n", (const char *)renderer);
+#endif
     if (brighton_set_gl_backend(brighton_ios_gl_create, brighton_ios_gl_destroy, brighton_ios_gl_error,
         brighton_ios_gl_arity, brighton_ios_gl_string, brighton_ios_gl_execute, brighton_ios_gl_image_bind,
         brighton_ios_gl_image_upload, brighton_ios_gl_image_present, brighton_ios_gl_drawable, brighton_ios_gl_image_read)) {

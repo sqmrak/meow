@@ -15,11 +15,23 @@ import Foundation
 /// deterministic, the same instruction always sees the same time, JIT or
 /// not, which is what makes JIT-vs-interpreter lockstep checking and
 /// reproducible boot traces possible. 16 instructions per 24 MHz tick
-/// models a ~384 MIPS CPU, in the range of a real 800 MHz Cortex-A8. The
+/// models a ~384 MIPS CPU, in the range of a real 800 MHz Cortex-A8.
+/// Windows x64 uses 12 (288 MIPS) with the translator, or 4 (96 MIPS)
+/// when running the slower interpreter for diagnostics. The
 /// count is fixed: a host that cannot keep up makes the ios fall behind
 /// real time, it does not change what the ios believes its speed is
 final class S5L8930XPlatform: DeviceEventHandler {
+    #if os(Windows) && arch(x86_64)
+    // A fixed ratio for each run, shared by timers, display, audio and host pacing.
+    static let instructionsPerTimebaseTick: UInt64 = {
+        let env = ProcessInfo.processInfo.environment
+        if let value = UInt64(env["BRIGHTON_INSTRUCTIONS_PER_TICK"] ?? ""),
+           [1, 2, 4, 8, 12, 16].contains(value) { return value }
+        return env["BRIGHTON_NO_X64_BACKEND"] == "1" || env["BRIGHTON_SWIFT_LOOP"] == "1" ? 4 : 12
+    }()
+    #else
     static let instructionsPerTimebaseTick: UInt64 = 16
+    #endif
 
     /// Physical base addresses, from the device tree's `arm-io` children.
     /// Both the plain address and its `| 0x80000000` alias are mapped,
@@ -53,6 +65,9 @@ final class S5L8930XPlatform: DeviceEventHandler {
     static func uartBase(_ index: Int) -> UInt32 { 0x0250_0000 + UInt32(index) << 20 }
     static func uartInterruptLine(_ index: Int) -> Int { 0x16 + index }
     private static let aliasBit: UInt32 = 0x8000_0000
+    private var timerBase: UInt32 {
+        Self.pmgrBase + (device.soc == .s5l8922 ? 0x200 : S5L8930XTimer.windowOffsetInPMGR)
+    }
 
     private unowned(unsafe) let cpu: ARMv7CPU
     let device: BrightonDevice
@@ -126,6 +141,9 @@ final class S5L8930XPlatform: DeviceEventHandler {
             self.controllerFIQ = fiq
             self.cpu.fiqAsserted = self.timerFIQ || fiq
         }
+        #if os(Windows) && arch(x86_64)
+        cpu.interpreterTimebase = (timerBase, UInt32(Self.instructionsPerTimebaseTick))
+        #endif
         timer = S5L8930XTimer(
             controlOffset: device.soc == .s5l8922 ? 0x20 : 0x10,
             currentTick: { [unowned(unsafe) cpu] in cpu.virtualTime / Self.instructionsPerTimebaseTick },
@@ -231,7 +249,7 @@ final class S5L8930XPlatform: DeviceEventHandler {
         // Order matters: the timer sits inside the PMGR window, so its
         // region must come first to claim its own registers
         var windows: [(MMIODevice, UInt32, UInt32)] = [
-            (timer, Self.pmgrBase + (device.soc == .s5l8922 ? 0x200 : S5L8930XTimer.windowOffsetInPMGR), device.soc == .s5l8922 ? 0x24 : S5L8930XTimer.windowLength),
+            (timer, timerBase, device.soc == .s5l8922 ? 0x24 : S5L8930XTimer.windowLength),
             (watchdog, Self.pmgrBase + S5L8930XWatchdog.windowOffsetInPMGR, S5L8930XWatchdog.windowLength),
             (powerManager, Self.pmgrBase, S5L8930XPowerManager.windowLength),
             (interruptController, Self.vicBase, PL192InterruptController.windowLength),

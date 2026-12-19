@@ -68,4 +68,21 @@ final class BrightonMultitouchTests: XCTestCase {
         controller.chipSelectChanged(false)
         XCTAssertEqual(exchange(controller, [0x1A, 0xA1, 0x18, 0xE1]), [0x4B, 0xC1, 0x4B, 0xC1])
     }
+
+    func testDiagnosticsCacheUpdatesAfterFirmwareTouchAndReset() {
+        let controller = MultitouchN1()
+        XCTAssertTrue(controller.diagnostics.contains("bootloader"))
+        _ = exchange(controller, [0x1D, 0x53])
+        XCTAssertTrue(controller.diagnostics.contains("firmware"))
+        controller.touch(.began, x: 0.5, y: 0.5, time: 100)
+        let touching = controller.diagnostics
+        XCTAssertTrue(touching.contains("input 1"))
+        XCTAssertTrue(touching.contains("queued 1"))
+        controller.reset()
+        let reset = controller.diagnostics
+        XCTAssertNotEqual(reset, touching)
+        XCTAssertTrue(reset.contains("bootloader"))
+        XCTAssertTrue(reset.contains("reset 1"))
+        XCTAssertTrue(reset.contains("queued 0"))
+    }
 }

@@ -59,7 +59,7 @@ final class BrightonIOSGL {
     private static let failure: UInt32 = 10002
     private static let tokenBase: UInt32 = 0xB160_0000
     /// unmapped ios page, only the native function table ever sees these
-    static let slotBase: UInt32 = 0x1000
+    static let slotBase: UInt32 = BrightonIOSCall.callbackRegion + 0x1000
     /// ios 3 executables are linked at 0x1000, so the low pages belong to the guest. The top of its user space (the kernel
     /// starts at 0xC0000000) is where no process maps anything
     private static let ios3SlotBase: UInt32 = 0xBFF0_0000
@@ -97,7 +97,7 @@ final class BrightonIOSGL {
     private static let recordOffset: UInt32 = 1424
     private static let poolSize: UInt32 = 1440
     /// unmapped ios page next to the gl slots, the callbacks QuartzCore calls while it owns an EAGL buffer
-    private static let callbackBase: UInt32 = 0x2200
+    private static let callbackBase: UInt32 = BrightonIOSCall.callbackRegion + 0x2200
     private static let glRenderbufferRGBA8: UInt32 = 0x8058
     private static let glRenderbufferRGB565: UInt32 = 0x8D62
     private static let drawableAttach: UInt32 = 0, drawablePresent: UInt32 = 1, drawableDetach: UInt32 = 2
@@ -119,6 +119,9 @@ final class BrightonIOSGL {
     private var surfaceUnlock: Function { firmware.engine?.surfaceUnlock ?? BrightonIOSGLFirmware.IOS3Compositor.surfaceUnlock }
     private let slide: UInt32
     private let routines: Routines
+    private let pixelWidth: Int
+    private let pixelHeight: Int
+    private var lastPresented: (context: UInt32, key: UInt32)?
     private var routinesVerified = false
 
     /// host context id to the ios pool that holds its strings
@@ -204,12 +207,15 @@ final class BrightonIOSGL {
     /// host time spent in the native executor, the surface upload, the ios page-in copies and the change check of surfaces
     private var spent = (execute: UInt64(0), upload: UInt64(0), fetch: UInt64(0), hash: UInt64(0), since: DispatchTime.now().uptimeNanoseconds)
 
-    private init(cpu: ARMv7CPU, firmware: BrightonIOSGLFirmware, slide: UInt32, routines: Routines, iosCall: BrightonIOSCall?, backend: BrightonGLBackend, report: @escaping (String) -> Void) {
+    private init(cpu: ARMv7CPU, firmware: BrightonIOSGLFirmware, slide: UInt32, routines: Routines, iosCall: BrightonIOSCall?, backend: BrightonGLBackend,
+                 pixelWidth: Int, pixelHeight: Int, report: @escaping (String) -> Void) {
         self.cpu = cpu
         self.firmware = firmware
         self.slide = slide
         self.routines = routines
         self.backend = backend
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
         self.report = report
         memory = IOSPageCache(cpu: cpu)
         arguments = BrightonIOSGLMemory(cpu: cpu)
@@ -223,7 +229,7 @@ final class BrightonIOSGL {
                         backend: BrightonGLBackend, didPresent: (() -> Void)? = nil, report: @escaping (String) -> Void) -> BrightonIOSGL {
         let firmware: BrightonIOSGLFirmware = device.services.firmware == .ios3 ? .ios3 : device.services.ios5 ? .ios5 : .ios6
         let driver = BrightonIOSGL(cpu: cpu, firmware: firmware, slide: slide, routines: routines ?? .sharedCache(slide: slide, device: device), iosCall: iosCall,
-                                     backend: backend, report: report)
+                                     backend: backend, pixelWidth: device.panelWidth, pixelHeight: device.panelHeight, report: report)
         driver.didPresent = didPresent
         guard let engine = firmware.engine else {
             driver.installIOS3()
@@ -1809,6 +1815,17 @@ final class BrightonIOSGL {
         }
     }
 
+    /// BGRA pixels of the last composited frame shown on the display, top row first.
+    func snapshotScreen(width: Int, height: Int) -> [UInt8]? {
+        guard width == pixelWidth, height == pixelHeight, let last = lastPresented else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let status = pixels.withUnsafeMutableBufferPointer { buffer -> Int32 in
+            guard let base = buffer.baseAddress else { return -1 }
+            return backend.imageRead(last.context, last.key, base, UInt32(width * 4), UInt32(width), UInt32(height), 1)
+        }
+        return status == 0 ? pixels : nil
+    }
+
     /// `IOMobileFramebufferSwapSetLayer(framebuffer, layer, surface, ...)` shows a frame
     private func present() -> Bool {
         memory.begin()
@@ -1818,12 +1835,14 @@ final class BrightonIOSGL {
         statistics.presents += 1
         // surfaces drawn on the CPU never became GL images and take the existing scanout path
         guard let image = images[UInt64(key)] else { return false }
-        let status = backend.imagePresent(pools[image.context] != nil ? image.context : pools.keys.min() ?? 0, key)
+        let context = pools[image.context] != nil ? image.context : pools.keys.min() ?? 0
+        let status = backend.imagePresent(context, key)
         if status != 0 {
             statistics.failures += 1
             note("presenting IOSurface \(key) failed with \(status)")
         } else {
             statistics.shown += 1
+            lastPresented = (context, key)
             didPresent?()
         }
         let now = DispatchTime.now().uptimeNanoseconds

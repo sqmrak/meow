@@ -1,9 +1,9 @@
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -90,43 +90,62 @@ pub fn ssh_args(port: u16, known_hosts: &Path) -> Vec<OsString> {
     args
 }
 
+fn upload_command(kind: Kind, sizes: &[u64]) -> String {
+    // Only generated arguments go to the guest shell. Keep the script in
+    // the GUI so existing disks can use it with their original brighton_ctl.
+    let script = include_str!("brighton_install.sh").replace("\r\n", "\n").replace('\'', "'\\''");
+    let kind = if kind == Kind::Deb { "deb" } else { "ipa" };
+    let sizes = sizes.iter().map(u64::to_string).collect::<Vec<_>>().join(" ");
+    format!("exec /bin/bash -c '{script}' meow {kind} {sizes}")
+}
+
+fn upload(files: Vec<(impl Read, u64)>, mut input: impl Write) -> io::Result<()> {
+    for (file, size) in files {
+        if io::copy(&mut file.take(size), &mut input)? != size {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "Incomplete package upload"));
+        }
+    }
+    Ok(())
+}
+
+pub fn unmet_dependencies(details: &str) -> Vec<&str> {
+    let mut missing = Vec::new();
+    for line in details.lines() {
+        // dpkg also reports versioned dependencies and alternatives here.
+        if let Some((_, requirement)) = line.split_once(" depends on ") {
+            if let Some(name) = requirement.strip_suffix("; however:") {
+                if !missing.contains(&name) {
+                    missing.push(name);
+                }
+            }
+        }
+    }
+    missing
+}
+
 pub fn install_live(
-    package: &Package,
+    packages: &[Package],
     port: u16,
     known_hosts: &Path,
     executable: &Path,
     status: impl Fn(&'static str) + Sync,
 ) -> Result<(), String> {
-    let file = File::open(&package.path)
-        .map_err(|error| format!("{}: {error}", package.path.display()))?;
-    let size = file.metadata().map_err(|error| error.to_string())?.len();
-    if size == 0 || size > (2 << 30) {
-        return Err("The package size changed before transfer.".into());
+    let kind = packages.first().ok_or("No packages selected.")?.kind;
+    if (kind == Kind::Ipa && packages.len() != 1) || packages.iter().any(|p| p.kind != kind) {
+        return Err("Select one IPA or a group of DEB files.".into());
     }
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| error.to_string())?;
-    let dir = format!(
-        "/var/root/.meow-package-{}-{}",
-        std::process::id(),
-        stamp.as_nanos()
-    );
-    let operation = match package.kind {
-        Kind::Ipa => "install-ipa",
-        Kind::Deb => "install-deb",
-    };
-    // the guest shell receives only generated identifiers, the byte count and a fixed operation
-    let command = format!(
-        "set -e; export PATH=/usr/bin:/bin:/usr/sbin:/sbin; umask 077; \
-         test -x /usr/libexec/brighton_ctl || {{ echo 'The guest has no brighton_ctl' >&2; exit 1; }}; \
-         attempts=0; while [ -x /usr/libexec/brighton-cydia/bootstrap ] && [ ! -f /var/lib/brighton/cydia-ready ]; do \
-         attempts=$((attempts + 1)); [ \"$attempts\" -lt 180 ] || {{ echo 'Cydia is still preparing the guest; see /var/log/brighton-cydia.log' >&2; exit 1; }}; sleep 1; done; \
-         mkdir '{dir}'; trap 'rm -f {dir}/package; rmdir {dir}' 0; \
-         printf 'meow-upload\\n'; cat > '{dir}/package'; \
-         set -- $(ls -ln '{dir}/package'); [ \"${{5:-0}}\" -eq {size} ] || {{ echo 'Incomplete package upload' >&2; exit 1; }}; \
-         printf 'meow-install\\n'; \
-         /usr/libexec/brighton_ctl {operation} '{dir}/package'"
-    );
+    let mut files = Vec::with_capacity(packages.len());
+    for package in packages {
+        let file = File::open(&package.path)
+            .map_err(|error| format!("{}: {error}", package.path.display()))?;
+        let info = file.metadata().map_err(|error| error.to_string())?;
+        if !info.is_file() || info.len() == 0 || info.len() > (2 << 30) {
+            return Err("The package size changed before transfer.".into());
+        }
+        files.push((file, info.len()));
+    }
+    let sizes: Vec<_> = files.iter().map(|(_, size)| *size).collect();
+    let command = upload_command(kind, &sizes);
     let mut ssh = Command::new("ssh");
     #[cfg(windows)]
     super::windows_background(&mut ssh);
@@ -146,20 +165,26 @@ pub fn install_live(
         .env("SSH_ASKPASS", executable)
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env("LC_ALL", "C")
-        .stdin(file)
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("Brighton package SSH: {error}"))?;
+    let stdin = child.stdin.take().expect("piped stdin");
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
-    let (result, stdout, stderr) = std::thread::scope(|scope| {
+    let (result, sent, stdout, stderr) = std::thread::scope(|scope| {
+        let writer = scope.spawn(move || upload(files, stdin));
         let output = scope.spawn(|| {
             let mut reader = BufReader::new(stdout);
             for (marker, phase) in [
                 (b"meow-upload\n".as_slice(), "Uploading package…"),
+                (b"meow-check\n".as_slice(), "Checking dependencies…"),
                 (b"meow-install\n".as_slice(), "Installing package…"),
             ] {
+                if kind == Kind::Ipa && marker == b"meow-check\n" {
+                    continue;
+                }
                 let mut line = Vec::new();
                 (&mut reader).take(64).read_until(b'\n', &mut line)?;
                 if line != marker {
@@ -172,6 +197,7 @@ pub fn install_live(
         let errors = scope.spawn(|| capture(stderr));
         (
             wait_for_install(&mut child),
+            writer.join().expect("SSH upload writer"),
             output.join().expect("SSH output reader"),
             errors.join().expect("SSH error reader"),
         )
@@ -180,10 +206,10 @@ pub fn install_live(
     let stdout = stdout.map_err(|error| error.to_string())?;
     let stderr = stderr.map_err(|error| error.to_string())?;
     if result.success() {
-        Ok(())
+        sent.map_err(|error| format!("Brighton upload: {error}"))
     } else {
         Err(format!(
-            "Guest installation failed ({result})\n{stdout}{stderr}"
+            "Guest installation failed ({result})\n{stderr}{stdout}"
         ))
     }
 }
@@ -214,4 +240,37 @@ fn capture(mut input: impl Read) -> std::io::Result<String> {
     (&mut input).take(16 << 10).read_to_end(&mut bytes)?;
     std::io::copy(&mut input, &mut std::io::sink())?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_respects_file_boundaries_and_detects_truncation() {
+        let mut bytes = Vec::new();
+        upload(vec![(&b"abcXYZ"[..], 3), (&b"\0\xff"[..], 2)], &mut bytes).unwrap();
+        assert_eq!(bytes, b"abc\0\xff");
+        let error = upload(vec![(&b"a"[..], 2)], io::sink()).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn command_has_only_generated_arguments_and_unix_line_endings() {
+        let cmd = upload_command(Kind::Deb, &[65536, 23, 2 << 30]);
+        assert!(cmd.ends_with("' meow deb 65536 23 2147483648"));
+        assert!(!cmd.contains('\r'));
+        assert!(upload_command(Kind::Ipa, &[123]).ends_with("' meow ipa 123"));
+    }
+
+    #[test]
+    fn reports_unique_dependencies_with_versions_and_alternatives() {
+        let details = "dpkg: dependency problems prevent configuration of app:\n\
+            app depends on library (>= 1.0); however:\r\n\
+            Package library is not installed.\r\n\
+            app depends on a | b; however:\n\
+            other depends on library (>= 1.0); however:\n";
+        assert_eq!(unmet_dependencies(details), ["library (>= 1.0)", "a | b"]);
+        assert!(unmet_dependencies("dpkg: invalid format").is_empty());
+    }
 }

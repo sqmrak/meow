@@ -2,6 +2,14 @@ import XCTest
 @testable import BrightonEngine
 
 final class BrightonPreparationTests: XCTestCase {
+    func testBootReadFilesAcceptWindowsAndUnixLineEndings() {
+        let paths = ["/sbin/launchd", "/Applications/Preferences.app/Preferences", "/folder/file with spaces"]
+        let lines = ["# boot files", paths[0], "", "# apps", paths[1], paths[2]]
+        for separator in ["\n", "\r\n", "\r"] {
+            XCTAssertEqual(RootFilesystemRecipe.fileList(lines.joined(separator: separator) + separator), paths)
+        }
+    }
+
     func testIOS3RecipeWritesAnUnjournaledRootAndPreservesSystemPrograms() throws {
         guard let path = ProcessInfo.processInfo.environment["BRIGHTON_PREPARED_IOS3"] else {
             throw XCTSkip("set BRIGHTON_PREPARED_IOS3 to a prepared 7C145 directory")

@@ -19,7 +19,9 @@ struct BrightonGuestServices: Equatable {
     }
 
     func installHooks(on cpu: ARMv7CPU, slide: UInt32, call: BrightonIOSCall, network: BrightonWiFiBridge,
-                      vibrate: @escaping (BrightonVibration) -> Void, report: @escaping (String) -> Void) {
+                      vibrate: @escaping (BrightonVibration) -> Void,
+                      screen: @escaping (Int, Int) -> [UInt8]? = { _, _ in nil },
+                      report: @escaping (String) -> Void) {
         switch firmware {
         case .ios3:
             report("iPhone OS 3.1.1 uses host GLES, USB, TV-out and vibration are unavailable")
@@ -29,6 +31,9 @@ struct BrightonGuestServices: Equatable {
             BrightonIOSHaptics.install(on: cpu, slide: slide, emit: vibrate, report: report)
             BrightonIOSWiFi.install(on: cpu, slide: slide, report: report)
             BrightonIOSSymbols.install(on: cpu, slide: slide, iosCall: call, report: report)
+            #if os(Windows) && arch(x86_64)
+            BrightonIOSVideoToolbox.install(on: cpu, slide: slide, iosCall: call, screen: screen, report: report)
+            #endif
         }
     }
 

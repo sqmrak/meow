@@ -1072,9 +1072,10 @@ impl eframe::App for App {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         if self.confirm.is_none() {
             let mut errors = Vec::new();
+            let mut packages = Vec::new();
             for path in dropped {
                 if crate::brighton::Brighton::is_package(&path) {
-                    self.brighton.queue_package(&path);
+                    packages.push(path);
                     continue;
                 }
                 self.open_project(&ctx, &path);
@@ -1082,6 +1083,7 @@ impl eframe::App for App {
                     errors.push(error);
                 }
             }
+            self.brighton.queue_packages(&packages);
             if !errors.is_empty() {
                 let error = errors.join("\n");
                 self.welcome.error = Some(error.clone());
