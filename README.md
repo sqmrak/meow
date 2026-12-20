@@ -14,7 +14,7 @@ architecture, tracks header and linker inputs, and writes deb and ipa packages. 
 ### linux, macos and windows
 
 use bash on linux or macos (x86_64 or arm64), or Git Bash on windows (x86_64).
-you need curl, unzip, tar and either sha256sum or shasum. no account or token is required.
+you need curl, tar and either sha256sum or shasum. linux and macos also need unzip. windows uses the system tar.exe. no account or token is required.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sqmrak/meow/main/install.sh -o install.sh &&

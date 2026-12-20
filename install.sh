@@ -50,6 +50,7 @@ if [[ $program == meow-gui* ]]; then
     suffix=AppImage
 elif [[ $os == windows ]]; then
     [[ $arch == x86_64 ]] || fail "windows packages require x86_64"
+    wintar="${SYSTEMROOT:-C:/Windows}/System32/tar.exe"
     suffix=zip
 fi
 download() {
@@ -80,7 +81,9 @@ trap 'rm -r -- "$stage"' EXIT
 packages=$stage
 case "$mode" in
     --ci)
-        command -v unzip >/dev/null || fail "install unzip to extract build artifacts"
+        if [[ $os != windows ]]; then
+            command -v unzip >/dev/null || fail "install unzip to extract build artifacts"
+        fi
         api=https://api.github.com/repos/$repo/actions
         download "$api/workflows/build.yml/runs?branch=main&event=push&status=success&per_page=1" -o "$stage/runs.json"
         run=$(awk -F '[:,]' '/^[[:space:]]*"id":/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$stage/runs.json")
@@ -89,8 +92,14 @@ case "$mode" in
         download "$api/runs/$run/artifacts" -o "$stage/artifacts.json"
         fetch_artifact checksums
         fetch_artifact "$artifact"
-        unzip -p "$stage/checksums.zip" SHA256SUMS > "$stage/SHA256SUMS"
-        unzip -j "$stage/$artifact.zip" "$stem-v[0-9]*-$os-$arch.$suffix" -d "$stage"
+        pattern="$stem-v[0-9]*-$os-$arch.$suffix"
+        if [[ $os == windows ]]; then
+            "$wintar" -xf "$stage/checksums.zip" -C "$stage" SHA256SUMS
+            "$wintar" -xf "$stage/$artifact.zip" -C "$stage" "$pattern"
+        else
+            unzip -p "$stage/checksums.zip" SHA256SUMS > "$stage/SHA256SUMS"
+            unzip -j "$stage/$artifact.zip" "$pattern" -d "$stage"
+        fi
         ;;
     --from) packages=$2 ;;
     *)
@@ -115,7 +124,7 @@ expected=$(awk -v file="$file" '{ sub(/\r$/, ""); sub(/^\*/, "", $2) } $2 == fil
 verify "$expected" "$1"
 case "$suffix" in
     AppImage) binary=$1 ;;
-    zip) binary=$stage/meow.exe; unzip -p "$1" "${file%.zip}/meow.exe" > "$binary" ;;
+    zip) binary=$stage/meow.exe; "$wintar" -xOf "$1" "${file%.zip}/meow.exe" > "$binary" ;;
     tar.gz) binary=$stage/meow; tar -xzOf "$1" "${file%.tar.gz}/meow" > "$binary" ;;
 esac
 [[ -s $binary ]] || fail "empty executable"
