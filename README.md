@@ -14,20 +14,19 @@ architecture, tracks header and linker inputs, and writes deb and ipa packages. 
 ### linux, macos and windows
 
 use bash on linux or macos (x86_64 or arm64), or Git Bash on windows (x86_64).
-install [GitHub CLI](https://cli.github.com/) and run `gh auth login` once.
-the installer needs curl, tar or unzip, and sha256sum or shasum.
+you need curl, unzip, tar and either sha256sum or shasum. no account or token is required.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sqmrak/meow/main/install.sh -o install.sh &&
-  bash install.sh --ci
+  bash install.sh
 export PATH="$HOME/.local/bin:$PATH"
 meow about
 ```
 
-`--ci` downloads the last successful [build on main](https://github.com/sqmrak/meow/actions/workflows/build.yml)
-and checks the package against `SHA256SUMS` from the same run. rerun the installer to update.
+by default, the script downloads the last successful [build on main](https://github.com/sqmrak/meow/actions/workflows/build.yml)
+through [nightly.link](https://nightly.link). it checks both archives against GitHub’s SHA-256 digests before extraction, then verifies the package against `SHA256SUMS` from the same run. rerun the installer to update.
 add `$HOME/.local/bin` to your shell profile for new sessions. set `PREFIX` to install
-in another directory, for example `PREFIX="$HOME/tools" bash install.sh --ci`.
+in another directory, for example `PREFIX="$HOME/tools" bash install.sh`.
 
 ### linux editor
 
@@ -35,7 +34,7 @@ use the same script to install the editor AppImage. it includes the CLI for pack
 and verification. [brighton](docs/brighton.md) needs its own runtime or checkout.
 
 ```bash
-bash install.sh --gui --ci
+bash install.sh --gui
 meow-gui
 ```
 

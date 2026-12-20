@@ -15,7 +15,7 @@ if [[ ${1:-} == --gui ]]; then
     program=meow-gui
     shift
 fi
-mode=${1:-latest}
+mode=${1:---ci}
 case "$mode" in
     --help|-h) usage; exit 0 ;;
     --from) [[ $# == 2 && -d $2 ]] || fail "expected a package directory" ;;
@@ -55,18 +55,42 @@ fi
 download() {
     curl -q --proto '=https' -fsSL --retry 2 "$@"
 }
+verify() {
+    local expected=$1 file=$2 actual
+    [[ $expected =~ ^[[:xdigit:]]{64}$ ]] || fail "missing or invalid checksum for $file"
+    if command -v sha256sum >/dev/null; then
+        actual=$(sha256sum -b < "$file")
+    else
+        actual=$(shasum -b -a 256 < "$file")
+    fi
+    [[ ${actual%% *} == "$expected" ]] || fail "checksum mismatch for $file"
+}
+fetch_artifact() {
+    local name=$1 digest
+    digest=$(awk -F '"' -v name="$name" '
+        $2 == "name" { selected = ($4 == name) }
+        selected && $2 == "digest" && $4 ~ /^sha256:/ { print substr($4, 8) }
+    ' "$stage/artifacts.json")
+    [[ $digest =~ ^[[:xdigit:]]{64}$ ]] || fail "no GitHub digest for $name"
+    download "https://nightly.link/$repo/actions/runs/$run/$name.zip" -o "$stage/$name.zip"
+    verify "$digest" "$stage/$name.zip"
+}
 stage=$(mktemp -d)
 trap 'rm -r -- "$stage"' EXIT
 packages=$stage
 case "$mode" in
     --ci)
-        command -v gh >/dev/null || fail "install GitHub CLI and run gh auth login"
-        run=$(gh run list -R "$repo" --workflow build.yml --branch main --event push \
-            --status success --limit 1 --json databaseId --jq '.[0].databaseId')
+        command -v unzip >/dev/null || fail "install unzip to extract build artifacts"
+        api=https://api.github.com/repos/$repo/actions
+        download "$api/workflows/build.yml/runs?branch=main&event=push&status=success&per_page=1" -o "$stage/runs.json"
+        run=$(awk -F '[:,]' '/^[[:space:]]*"id":/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' "$stage/runs.json")
         [[ $run =~ ^[0-9]+$ ]] || fail "no successful main build"
         echo "https://github.com/$repo/actions/runs/$run"
-        gh run download "$run" -R "$repo" -n checksums -D "$stage"
-        gh run download "$run" -R "$repo" -n "$artifact" -D "$stage"
+        download "$api/runs/$run/artifacts" -o "$stage/artifacts.json"
+        fetch_artifact checksums
+        fetch_artifact "$artifact"
+        unzip -p "$stage/checksums.zip" SHA256SUMS > "$stage/SHA256SUMS"
+        unzip -j "$stage/$artifact.zip" "$stem-v[0-9]*-$os-$arch.$suffix" -d "$stage"
         ;;
     --from) packages=$2 ;;
     *)
@@ -87,16 +111,8 @@ set -- "$packages/$stem"-v[0-9]*-"$os-$arch.$suffix"
 [[ $# == 1 && -f $1 ]] || fail "expected one $stem package for $os-$arch"
 file=${1##*/}
 [[ $file =~ ^[a-zA-Z0-9._-]+$ ]] || fail "invalid package name"
-expected=$(awk -v file="$file" '$2 == file { print $1 }' "$packages/SHA256SUMS")
-[[ $expected =~ ^[[:xdigit:]]{64}$ ]] || fail "missing or invalid checksum"
-(
-    cd "$packages"
-    if command -v sha256sum >/dev/null; then
-        printf '%s  %s\n' "$expected" "$file" | sha256sum -c -
-    else
-        printf '%s  %s\n' "$expected" "$file" | shasum -a 256 -c -
-    fi
-)
+expected=$(awk -v file="$file" '{ sub(/\r$/, ""); sub(/^\*/, "", $2) } $2 == file { print $1 }' "$packages/SHA256SUMS")
+verify "$expected" "$1"
 case "$suffix" in
     AppImage) binary=$1 ;;
     zip) binary=$stage/meow.exe; unzip -p "$1" "${file%.zip}/meow.exe" > "$binary" ;;
