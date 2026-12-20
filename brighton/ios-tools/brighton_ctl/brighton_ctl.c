@@ -1,7 +1,10 @@
 /* the apps and files of the running ios, for the android app to drive over ssh.
    apps                       json of the apps outside Apple's own, icons inside as base64
-   install-ipa FILE           copies the app of an ipa into /Applications and makes springboard list it
-   remove-app FOLDER          removes /Applications/FOLDER.app
+   install-ipa FILE           installs the app of an ipa as a user app, the way installd does it on a phone:
+                              /var/mobile/Applications/UUID/NAME.app with its Documents, Library and tmp,
+                              listed under User in the installation cache (springboard then masks its icon
+                              and adds the gloss, which it never does for the system apps of /Applications)
+   remove-app FOLDER          removes the user app FOLDER.app with its data, or /Applications/FOLDER.app
    put KIND FILE NAME         moves FILE to the photo, inbox or file folder of the user
    zone ID OFFSET             sets the time zone, ID is an android zone and OFFSET its utc offset in seconds
    install-deb FILE           dpkg -i
@@ -31,6 +34,8 @@
 #include <unistd.h>
 
 #define APPLICATIONS "/Applications"
+#define USER_APPLICATIONS "/private/var/mobile/Applications"
+#define INSTALLATION_CACHE "/private/var/mobile/Library/Caches/com.apple.mobile.installation.plist"
 #define CACHES "/private/var/mobile/Library/Caches"
 #define PHOTOS "/private/var/mobile/Media/DCIM/100APPLE"
 #define INBOX "/private/var/mobile/Media/Brighton/Inbox"
@@ -44,6 +49,8 @@
 #define RESERVE ((uint64_t)8 << 20)
 
 extern char **environ;
+
+static CFMutableDictionaryRef load_installation_cache(void);
 
 static void die(const char *format, ...) {
     va_list arguments;
@@ -210,6 +217,25 @@ static int has_suffix(const char *name, const char *suffix) {
     return length > tail && strcmp(name + length - tail, suffix) == 0;
 }
 
+static void print_app(const char *folder, const char *bundle, CFDictionaryRef info, int *first) {
+    char identifier[256], name[256], version[128];
+    if (!text(info, "CFBundleIdentifier", identifier, sizeof identifier) || strncmp(identifier, "com.apple.", 10) == 0) return;
+    if (!text(info, "CFBundleDisplayName", name, sizeof name) && !text(info, "CFBundleName", name, sizeof name)) snprintf(name, sizeof name, "%s", folder);
+    if (!text(info, "CFBundleShortVersionString", version, sizeof version)) text(info, "CFBundleVersion", version, sizeof version);
+    size_t icon_size = 0;
+    uint8_t *icon = choose_icon(bundle, info, &icon_size);
+    if (!*first) fputc(',', stdout);
+    *first = 0;
+    printf("{\"folder\":"); json_string(stdout, folder);
+    printf(",\"name\":"); json_string(stdout, name);
+    printf(",\"id\":"); json_string(stdout, identifier);
+    printf(",\"version\":"); json_string(stdout, version);
+    printf(",\"protected\":%s", protected_identifier(identifier) ? "true" : "false");
+    if (icon) { printf(",\"icon\":\""); base64(stdout, icon, icon_size); printf("\""); }
+    printf("}");
+    free(icon);
+}
+
 static void list_apps(void) {
     DIR *directory = opendir(APPLICATIONS);
     if (!directory) die("cannot read " APPLICATIONS ": %s", strerror(errno));
@@ -218,32 +244,42 @@ static void list_apps(void) {
     for (struct dirent *item; (item = readdir(directory));) {
         if (!has_suffix(item->d_name, ".app") || !plain_name(item->d_name)) continue;
         CFDictionaryRef info = bundle_info(item->d_name);
-        char identifier[256], name[256], version[128], folder[256];
-        if (!info || !text(info, "CFBundleIdentifier", identifier, sizeof identifier) || strncmp(identifier, "com.apple.", 10) == 0) {
-            if (info) CFRelease(info);
-            continue;
-        }
+        if (!info) continue;
+        char folder[256], bundle[512];
         snprintf(folder, sizeof folder, "%s", item->d_name);
         folder[strlen(folder) - 4] = 0;
-        if (!text(info, "CFBundleDisplayName", name, sizeof name) && !text(info, "CFBundleName", name, sizeof name)) snprintf(name, sizeof name, "%s", folder);
-        if (!text(info, "CFBundleShortVersionString", version, sizeof version)) text(info, "CFBundleVersion", version, sizeof version);
-        char bundle[512];
         snprintf(bundle, sizeof bundle, APPLICATIONS "/%s", item->d_name);
-        size_t icon_size = 0;
-        uint8_t *icon = choose_icon(bundle, info, &icon_size);
-        if (!first) fputc(',', stdout);
-        first = 0;
-        printf("{\"folder\":"); json_string(stdout, folder);
-        printf(",\"name\":"); json_string(stdout, name);
-        printf(",\"id\":"); json_string(stdout, identifier);
-        printf(",\"version\":"); json_string(stdout, version);
-        printf(",\"protected\":%s", protected_identifier(identifier) ? "true" : "false");
-        if (icon) { printf(",\"icon\":\""); base64(stdout, icon, icon_size); printf("\""); }
-        printf("}");
-        free(icon);
+        print_app(folder, bundle, info, &first);
         CFRelease(info);
     }
     closedir(directory);
+    /* the user apps, each in its container */
+    CFMutableDictionaryRef cache = load_installation_cache();
+    CFDictionaryRef user = cache ? CFDictionaryGetValue(cache, CFSTR("User")) : NULL;
+    if (user && CFGetTypeID(user) == CFDictionaryGetTypeID()) {
+        CFIndex count = CFDictionaryGetCount(user);
+        const void **values = calloc((size_t)count + 1, sizeof *values);
+        CFDictionaryGetKeysAndValues(user, NULL, values);
+        for (CFIndex index = 0; index < count; index++) {
+            if (CFGetTypeID(values[index]) != CFDictionaryGetTypeID()) continue;
+            char path[1024], plist_path[1100];
+            if (!text(values[index], "Path", path, sizeof path) || !has_suffix(path, ".app")) continue;
+            const char *slash = strrchr(path, '/');
+            char folder[256];
+            snprintf(folder, sizeof folder, "%s", slash ? slash + 1 : path);
+            folder[strlen(folder) - 4] = 0;
+            snprintf(plist_path, sizeof plist_path, "%s/Info.plist", path);
+            size_t size = 0;
+            char *bytes = read_file(plist_path, INFO_LIMIT, &size);
+            CFDictionaryRef info = bytes ? parse_plist(bytes, size) : NULL;
+            free(bytes);
+            if (!info) continue;
+            print_app(folder, path, info, &first);
+            CFRelease(info);
+        }
+        free(values);
+    }
+    if (cache) CFRelease(cache);
     printf("],\"free\":%llu}\n", (unsigned long long)free_bytes());
 }
 
@@ -282,6 +318,151 @@ static void refresh(void) {
     do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
     if (waited < 0) die("cannot wait for uicache: %s", strerror(errno));
     if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) die("uicache failed: %d", status);
+}
+
+/* the installation cache springboard lists apps from: System for /Applications, User for installed apps */
+static CFMutableDictionaryRef load_installation_cache(void) {
+    size_t size = 0;
+    char *bytes = read_file(INSTALLATION_CACHE, 64u << 20, &size);
+    CFMutableDictionaryRef cache = NULL;
+    if (bytes) {
+        CFDataRef data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)bytes, (CFIndex)size);
+        if (data) {
+#ifdef BRIGHTON_IOS3
+            CFPropertyListRef value = CFPropertyListCreateFromXMLData(kCFAllocatorDefault, data, kCFPropertyListMutableContainersAndLeaves, NULL);
+#else
+            CFPropertyListRef value = CFPropertyListCreateWithData(kCFAllocatorDefault, data, kCFPropertyListMutableContainersAndLeaves, NULL, NULL);
+#endif
+            CFRelease(data);
+            if (value && CFGetTypeID(value) == CFDictionaryGetTypeID()) cache = (CFMutableDictionaryRef)value;
+            else if (value) CFRelease(value);
+        }
+        free(bytes);
+    }
+    return cache;
+}
+
+static int save_installation_cache(CFDictionaryRef cache) {
+#ifdef BRIGHTON_IOS3
+    CFDataRef data = CFPropertyListCreateXMLData(kCFAllocatorDefault, cache);
+#else
+    CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, cache, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+#endif
+    if (!data) return -1;
+    char staging[600];
+    snprintf(staging, sizeof staging, "%s.brighton-%d", INSTALLATION_CACHE, (int)getpid());
+    int descriptor = open(staging, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int ok = descriptor >= 0 && write(descriptor, CFDataGetBytePtr(data), (size_t)CFDataGetLength(data)) == CFDataGetLength(data);
+    if (descriptor >= 0) { fchown(descriptor, MOBILE, MOBILE); if (fsync(descriptor) || close(descriptor)) ok = 0; }
+    CFRelease(data);
+    if (!ok || rename(staging, INSTALLATION_CACHE) != 0) { unlink(staging); return -1; }
+    return 0;
+}
+
+static CFMutableDictionaryRef cache_section(CFMutableDictionaryRef cache, CFStringRef name) {
+    CFMutableDictionaryRef section = (CFMutableDictionaryRef)CFDictionaryGetValue(cache, name);
+    if (section && CFGetTypeID(section) == CFDictionaryGetTypeID()) return section;
+    section = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(cache, name, section);
+    CFRelease(section);
+    return section;
+}
+
+/* the container of an installed user app, found by its identifier or by the name of its .app folder */
+static int find_user_app(CFDictionaryRef cache, const char *identifier, const char *folder, char *container, size_t container_size,
+                         char *bundle, size_t bundle_size, char *found_identifier, size_t identifier_size) {
+    CFDictionaryRef user = cache ? CFDictionaryGetValue(cache, CFSTR("User")) : NULL;
+    if (!user || CFGetTypeID(user) != CFDictionaryGetTypeID()) return 0;
+    CFIndex count = CFDictionaryGetCount(user);
+    const void **keys = calloc((size_t)count + 1, sizeof *keys), **values = calloc((size_t)count + 1, sizeof *values);
+    CFDictionaryGetKeysAndValues(user, keys, values);
+    int found = 0;
+    for (CFIndex index = 0; index < count && !found; index++) {
+        if (CFGetTypeID(keys[index]) != CFStringGetTypeID() || CFGetTypeID(values[index]) != CFDictionaryGetTypeID()) continue;
+        char key[256], path[1024], home[512];
+        if (!CFStringGetCString(keys[index], key, sizeof key, kCFStringEncodingUTF8)) continue;
+        if (!text(values[index], "Path", path, sizeof path) || !text(values[index], "Container", home, sizeof home)) continue;
+        const char *slash = strrchr(path, '/');
+        const char *name = slash ? slash + 1 : path;
+        size_t length = strlen(name);
+        int matches = identifier ? strcmp(key, identifier) == 0
+                                 : (length == strlen(folder) + 4 && strncmp(name, folder, strlen(folder)) == 0 && strcmp(name + length - 4, ".app") == 0);
+        /* installd writes /private/var/mobile/Applications/UUID, older tools /var/mobile/Applications/UUID */
+        int ours = strncmp(home, USER_APPLICATIONS "/", strlen(USER_APPLICATIONS) + 1) == 0 ||
+                   strncmp(home, "/var/mobile/Applications/", 25) == 0;
+        if (!matches || !ours || strstr(home, "/..")) continue;
+        snprintf(container, container_size, "%s", home);
+        snprintf(bundle, bundle_size, "%s", path);
+        if (found_identifier) snprintf(found_identifier, identifier_size, "%s", key);
+        found = 1;
+    }
+    free(keys);
+    free(values);
+    return found;
+}
+
+/* everything of an installed app belongs to mobile, as installd leaves it */
+static void give_to_mobile(const char *path) {
+    struct stat info;
+    if (lstat(path, &info) != 0) return;
+    lchown(path, MOBILE, MOBILE);
+    if (!S_ISDIR(info.st_mode)) return;
+    DIR *directory = opendir(path);
+    if (!directory) return;
+    for (struct dirent *item; (item = readdir(directory));) {
+        if (strcmp(item->d_name, ".") == 0 || strcmp(item->d_name, "..") == 0) continue;
+        char child[1536];
+        if (snprintf(child, sizeof child, "%s/%s", path, item->d_name) < (int)sizeof child) give_to_mobile(child);
+    }
+    closedir(directory);
+}
+
+/* what installd writes for a user app: the bundle's Info.plist and where the app and its data live */
+static int register_user_app(const char *identifier, const char *container, const char *bundle, CFDictionaryRef info) {
+    CFMutableDictionaryRef cache = load_installation_cache();
+    if (!cache) return -1;
+    CFMutableDictionaryRef user = cache_section(cache, CFSTR("User"));
+    CFMutableDictionaryRef record = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, info);
+    CFStringRef home = CFStringCreateWithCString(kCFAllocatorDefault, container, kCFStringEncodingUTF8);
+    CFStringRef path = CFStringCreateWithCString(kCFAllocatorDefault, bundle, kCFStringEncodingUTF8);
+    CFStringRef temporary = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%@/tmp/"), home);
+    CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, identifier, kCFStringEncodingUTF8);
+    CFMutableDictionaryRef environment = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(environment, CFSTR("CFFIXED_USER_HOME"), home);
+    CFDictionarySetValue(environment, CFSTR("HOME"), home);
+    CFDictionarySetValue(environment, CFSTR("TMPDIR"), temporary);
+    CFDictionarySetValue(record, CFSTR("ApplicationType"), CFSTR("User"));
+    CFDictionarySetValue(record, CFSTR("Path"), path);
+    CFDictionarySetValue(record, CFSTR("Container"), home);
+    CFDictionarySetValue(record, CFSTR("EnvironmentVariables"), environment);
+    CFDictionarySetValue(record, CFSTR("IsContainerized"), kCFBooleanTrue);
+    CFDictionarySetValue(user, key, record);
+    CFMutableDictionaryRef system = (CFMutableDictionaryRef)CFDictionaryGetValue(cache, CFSTR("System"));
+    if (system && CFGetTypeID(system) == CFDictionaryGetTypeID()) CFDictionaryRemoveValue(system, key);
+    int result = save_installation_cache(cache);
+    CFRelease(environment); CFRelease(key); CFRelease(temporary); CFRelease(path); CFRelease(home); CFRelease(record); CFRelease(cache);
+    return result;
+}
+
+static int unregister_user_app(const char *identifier) {
+    CFMutableDictionaryRef cache = load_installation_cache();
+    if (!cache) return -1;
+    CFStringRef key = CFStringCreateWithCString(kCFAllocatorDefault, identifier, kCFStringEncodingUTF8);
+    CFMutableDictionaryRef user = (CFMutableDictionaryRef)CFDictionaryGetValue(cache, CFSTR("User"));
+    if (user && CFGetTypeID(user) == CFDictionaryGetTypeID()) CFDictionaryRemoveValue(user, key);
+    int result = save_installation_cache(cache);
+    CFRelease(key); CFRelease(cache);
+    return result;
+}
+
+/* a container name the way installd makes them: a fresh uuid */
+static void new_container(char *out, size_t size) {
+    CFUUIDRef uuid = CFUUIDCreate(kCFAllocatorDefault);
+    CFStringRef text_uuid = CFUUIDCreateString(kCFAllocatorDefault, uuid);
+    char value[64] = "";
+    CFStringGetCString(text_uuid, value, sizeof value, kCFStringEncodingUTF8);
+    CFRelease(text_uuid); CFRelease(uuid);
+    snprintf(out, size, USER_APPLICATIONS "/%s", value);
 }
 
 static int make_parents(const char *path, mode_t mode) {
@@ -344,10 +525,7 @@ static void install_ipa(const char *path) {
     char identifier[256], executable[256];
     if (!info || !text(info, "CFBundleIdentifier", identifier, sizeof identifier) || !text(info, "CFBundleExecutable", executable, sizeof executable)) die("the app has no usable Info.plist");
     if (strncmp(identifier, "com.apple.", 10) == 0) die("apps with the identifier of Apple's own cannot be installed");
-    CFRelease(info);
-    char destination[512], staging[512];
-    snprintf(destination, sizeof destination, APPLICATIONS "/%s.app", folder);
-    if (access(destination, F_OK) == 0) die("an app named %s is already installed", folder);
+    /* an app of the same identifier in /Applications was installed the old way: the caller removes it first */
     DIR *directory = opendir(APPLICATIONS);
     if (directory) {
         for (struct dirent *item; (item = readdir(directory));) {
@@ -359,8 +537,28 @@ static void install_ipa(const char *path) {
         }
         closedir(directory);
     }
-    if (total + RESERVE > free_bytes()) die("the app does not fit on the disk");
-    snprintf(staging, sizeof staging, APPLICATIONS "/.brighton-install-%d", (int)getpid());
+    struct statfs space;
+    if (statfs("/private/var", &space) == 0 && total + RESERVE > (uint64_t)space.f_bavail * space.f_bsize) die("the app does not fit on the disk");
+    /* a new version goes into the container of the old one, so the app keeps its data, as on a phone */
+    char container[512], old_bundle[1024] = "";
+    CFMutableDictionaryRef cache = load_installation_cache();
+    int update = find_user_app(cache, identifier, NULL, container, sizeof container, old_bundle, sizeof old_bundle, NULL, 0);
+    if (cache) CFRelease(cache);
+    if (!update) {
+        mkdir(USER_APPLICATIONS, 0755);
+        chown(USER_APPLICATIONS, MOBILE, MOBILE);
+        new_container(container, sizeof container);
+        if (mkdir(container, 0755) != 0) die("cannot create %s: %s", container, strerror(errno));
+        const char *parts[] = {"Documents", "Library", "Library/Preferences", "Library/Caches", "tmp"};
+        for (size_t part = 0; part < sizeof parts / sizeof *parts; part++) {
+            char folder_path[700];
+            snprintf(folder_path, sizeof folder_path, "%s/%s", container, parts[part]);
+            mkdir(folder_path, 0755);
+        }
+    }
+    char destination[1024], staging[700];
+    snprintf(destination, sizeof destination, "%s/%s.app", container, folder);
+    snprintf(staging, sizeof staging, "%s/.brighton-install-%d", container, (int)getpid());
     remove_tree(staging);
     if (mkdir(staging, 0755) != 0) die("cannot create %s: %s", staging, strerror(errno));
     char prefix[512];
@@ -394,23 +592,40 @@ static void install_ipa(const char *path) {
         }
     }
     umask(previous);
+    zip_close(&archive);
     char bundle[1536];
     snprintf(bundle, sizeof bundle, "%s/%s.app", staging, folder);
     char binary[1700];
     snprintf(binary, sizeof binary, "%s/%s", bundle, executable);
-    if (access(binary, X_OK) != 0 || rename(bundle, destination) != 0) { remove_tree(staging); die("the app has no executable %s", executable); }
+    if (access(binary, X_OK) != 0) { remove_tree(staging); die("the app has no executable %s", executable); }
+    if (update && old_bundle[0]) remove_tree(old_bundle);
+    remove_tree(destination);
+    if (rename(bundle, destination) != 0) { remove_tree(staging); die("cannot move the app into %s: %s", container, strerror(errno)); }
     rmdir(staging);
-    zip_close(&archive);
+    give_to_mobile(container);
+    if (register_user_app(identifier, container, destination, info) != 0) die("cannot write the installation cache");
+    CFRelease(info);
     refresh();
     printf("installed %s\n", folder);
 }
 
 static void remove_app(const char *folder) {
     if (!plain_name(folder)) die("%s is not an app folder", folder);
+    char container[512], bundle_path[1024], identifier[256];
+    CFMutableDictionaryRef cache = load_installation_cache();
+    int user = find_user_app(cache, NULL, folder, container, sizeof container, bundle_path, sizeof bundle_path, identifier, sizeof identifier);
+    if (cache) CFRelease(cache);
+    if (user) {
+        if (protected_identifier(identifier)) die("%s cannot be removed", folder);
+        remove_tree(container);
+        if (unregister_user_app(identifier) != 0) die("cannot write the installation cache");
+        refresh();
+        printf("removed %s\n", folder);
+        return;
+    }
     char name[512];
     snprintf(name, sizeof name, "%s.app", folder);
     CFDictionaryRef info = bundle_info(name);
-    char identifier[256];
     if (!info || !text(info, "CFBundleIdentifier", identifier, sizeof identifier)) die("no app %s", folder);
     CFRelease(info);
     if (strncmp(identifier, "com.apple.", 10) == 0 || protected_identifier(identifier)) die("%s cannot be removed", folder);

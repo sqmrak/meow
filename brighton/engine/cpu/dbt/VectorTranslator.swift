@@ -638,11 +638,10 @@ enum VectorTranslator {
                     e.storeMemory(0, address: 2, width: ebytes, deopt: slow)
                 }
             } else {
-                // one lane of elements consecutive registers: the host single-lane form
-                // reads the same elements into v0..v(elements-1), storeD spreads them
+                // LD2/3/4 replace only one lane, so the other lanes must start with the guest values
                 transferred = ebytes * i.elements
                 e.locateRun(2, width: transferred, access: i.isLoad ? .read : .write, deopt: slow)
-                if !i.isLoad { for k in 0..<i.elements { e.loadD(k, i.d + k * spacing) } }
+                for k in 0..<i.elements { e.loadD(k, i.d + k * spacing) }
                 e.a.structureLane(i.elements, load: i.isLoad, esize: i.esize, index: index, 0, 10)
                 if i.isLoad { for k in 0..<i.elements { e.storeD(i.d + k * spacing, k) } }
             }

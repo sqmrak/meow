@@ -59,6 +59,15 @@ final class DisplayScanoutTests: XCTestCase {
         XCTAssertFalse(scanout.showsBootScreen)
     }
 
+    func testFullLayerClearsMissingPagesAndOverflowingRows() throws {
+        let layer = DisplayScanout.pipeBase + DisplayScanout.layerOffsets[0]
+        try bus.writeWord32(1, at: layer)
+        try bus.writeWord32(4 << 16 | 2, at: layer + 0x20)
+        try bus.writeWord32(0xFFFF_F000, at: layer + 4)
+        try bus.writeWord32(0x1000, at: layer + 8)
+        XCTAssertEqual(frame(), Array(repeating: 0xFF00_0000, count: 8))
+    }
+
     private func frame() -> [UInt32] {
         var pixels = [UInt32](repeating: 0, count: 8)
         pixels.withUnsafeMutableBytes { scanout.copyCurrentFrame(into: $0) }

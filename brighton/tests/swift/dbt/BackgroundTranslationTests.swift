@@ -314,6 +314,9 @@ final class BackgroundTranslationTests: XCTestCase {
         let (_, cpu, dbt) = try engine()
         defer { withExtendedLifetime(cpu) {} }
         dbt.codeWasWritten(physicalPage: 0)
+        XCTAssertEqual(dbt.statistics.invalidatedBlocks, 1)
+        dbt.codeWasWritten(physicalPage: 0)
+        XCTAssertEqual(dbt.statistics.invalidatedBlocks, 1)
         dbt.finishTranslations()
         XCTAssertEqual(dbt.statistics.asyncDropped, 1)
         XCTAssertEqual(dbt.statistics.blocksTranslated, 1)

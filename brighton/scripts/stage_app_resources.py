@@ -17,7 +17,7 @@ def build(output):
         try:
             with zipfile.ZipFile(pending, 'w', compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
                 resources = ROOT / 'ios-tools/prebuilt'
-                for name in ['keybag_bootstrap.bin', 'keybag_bootstrap_ios5.bin', 'brighton_syncd.bin', 'brighton_netd.bin', 'brighton_netd_ios5.bin', 'brighton_wifi_ios5.dylib', 'boot_read_files.txt', 'boot_read_files_ios3.txt']:
+                for name in ['keybag_bootstrap.bin', 'keybag_bootstrap_ios5.bin', 'brighton_syncd.bin', 'brighton_netd.bin', 'brighton_netd_ios5.bin', 'brighton_wifi_ios5.dylib', 'first_boot_state.plist', 'boot_read_files.txt', 'boot_read_files_ios3.txt']:
                     archive.write(resources / name, 'resources/' + name)
                 for file in sorted((root / 'cydia').iterdir()):
                     archive.write(file, 'cydia/' + file.name)

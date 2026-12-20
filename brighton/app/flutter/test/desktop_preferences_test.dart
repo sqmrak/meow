@@ -42,6 +42,23 @@ void main() {
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Settings'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ListTile, 'Device profiles'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialog), findsOneWidget);
+    expect(find.text('iOS 5.1.1 · 9B206'), findsOneWidget);
+    expect(find.text('iPhone OS 3.1.1 · 7C145'), findsOneWidget);
+    final tall = find.text('iOS 6.1.6 · 4″ · 10B500');
+    await tester.tap(tall);
+    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialog), findsNothing);
+    expect(tall, findsOneWidget);
+    expect(find.text('Terminal and SSH'), findsOneWidget);
+    expect(
+      tester
+          .widget<ListTile>(find.widgetWithText(ListTile, 'Copy SSH address'))
+          .onTap,
+      isNull,
+    );
     expect(find.widgetWithText(SwitchListTile, 'Light theme'), findsOneWidget);
     final scale = find.widgetWithText(ListTile, 'Frame scale');
     await tester.ensureVisible(scale);
@@ -58,6 +75,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('ARMv7'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('language changes once the unblurred picker has closed', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(600, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final directory = Directory.systemTemp.createTempSync('brighton-settings-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final languages = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DesktopConsole(
+          preferencesFile: File('${directory.path}/console.json'),
+          onLanguageChanged: languages.add,
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    final language = find.widgetWithText(ListTile, 'Language');
+    await tester.tap(language);
+
+    await tester.pumpAndSettle();
+    expect(find.byType(SimpleDialog), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
+
+    await tester.tap(find.text('简体中文'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(languages, isNot(contains('zh')));
+    await tester.pumpAndSettle();
+    expect(languages.last, 'zh');
   });
 
   testWidgets('settings reflow on resize and the motion switch applies', (

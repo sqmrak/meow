@@ -2,6 +2,41 @@ import XCTest
 @testable import BrightonEngine
 
 final class TranslationCacheEvictionTests: XCTestCase {
+    func testCollidingIndirectTargetsStayNativeUntilInvalidated() throws {
+        let memory = FlatPhysicalMemory(length: 1 << 20)
+        let cpu = ARMv7CPU(memory: memory)
+        cpu.reset()
+        cpu.linearMap = (virtualBase: 0, physicalBase: 0, length: 1 << 20)
+        let dbt = try XCTUnwrap(DBTEngine(cpu: cpu))
+        cpu.dbt = dbt
+        cpu.cp15.write(coprocessor: 15, opc1: 0, crn: 2, crm: 0, opc2: 0, value: 0xC0000)
+        cpu.cp15.write(coprocessor: 15, opc1: 0, crn: 3, crm: 0, opc2: 0, value: 3)
+        cpu.cp15.write(coprocessor: 15, opc1: 0, crn: 1, crm: 0, opc2: 0, value: 1)
+        try memory.writeWord32(0xC02, at: 0xC0000)
+        // both branch targets hash to zero, BX prevents direct block linking
+        cpu.registers[0] = 0x40008
+        cpu.registers[1] = 0
+        try memory.writeWord32(0xE12F_FF10, at: 0)
+        try memory.writeWord32(0xE12F_FF11, at: 0x40008)
+        for pc: UInt32 in [0, 0x40008] {
+            cpu.registers.pc = pc
+            _ = dbt.run(budget: 1)
+        }
+        let exits = dbt.statistics.exitReasons[3]
+        let retired = cpu.retiredInstructionCount
+        _ = dbt.run(budget: 1000)
+        XCTAssertEqual(cpu.retiredInstructionCount, retired + 1000)
+        XCTAssertEqual(dbt.statistics.exitReasons[3], exits)
+        try memory.writeWord32(0xE3A0_202A, at: 0)
+        try memory.writeWord32(0xEAFF_FFFE, at: 4)
+        dbt.codeWasWritten(physicalPage: 0)
+        cpu.registers.pc = 0x40008
+        _ = dbt.run(budget: 10)
+        XCTAssertEqual(cpu.registers.pc, 0)
+        _ = dbt.run(budget: 1)
+        XCTAssertEqual(cpu.registers[2], 42)
+    }
+
     func testEvictionKeepsOtherChunksAndNeverResetsTheTLB() throws {
         let previous = DBTEngine.asyncTranslation
         DBTEngine.asyncTranslation = false

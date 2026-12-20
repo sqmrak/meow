@@ -1,9 +1,15 @@
 # diagnostics
 
-on desktop, open **Settings → Brighton → Storage directory** to find the guest files.
+in meow, open **Settings → Brighton → Storage directory** to find the guest files.
 
 - `brighton.log` has the ios setup and boot log. if cydia downloads fail, search for the package name.
 - `brighton-install.log` has the app and package install log.
+
+## standalone flutter app
+
+open **More options → Logs**. the desktop console collects setup output and the runtime stderr. if it reports an unsupported frame stream, check the runtime path in settings and rebuild the runtime next to the app. if a managed disk fails to boot, check the build directory under the guest root. a prepared directory needs `kernel.macho`, `tree.bin` and `disk.hfs`.
+
+on android, the journal comes from the current session. refresh it after a failed launch or import. the setup dialog names the stage where preparation stopped. [console guide](../hosts/flutter.md)
 
 ## android reports
 

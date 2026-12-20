@@ -127,8 +127,11 @@ final class DisplayScanout: FramebufferSource {
             return
         }
         let layers = activeLayers
-        guard !layers.isEmpty else { return bootFramebuffer.copyCurrentFrame(into: buffer) }
-        for index in 0..<(pixelWidth * pixelHeight) { output[index] = 0xFF00_0000 }
+        guard let first = layers.first else { return bootFramebuffer.copyCurrentFrame(into: buffer) }
+        // an aligned base layer writes every covered pixel, including unmapped pages
+        if first.width < pixelWidth || first.height < pixelHeight || first.address % UInt32(first.bytesPerPixel) != 0 {
+            for index in 0..<(pixelWidth * pixelHeight) { output[index] = 0xFF00_0000 }
+        }
         for (index, layer) in layers.enumerated() {
             draw(layer, into: output, blend: index > 0)
         }
@@ -147,7 +150,12 @@ final class DisplayScanout: FramebufferSource {
         guard let base = output.baseAddress else { return }
         for y in 0..<height {
             let rowOffset = UInt64(y) * UInt64(stride)
-            guard rowOffset <= UInt64(UInt32.max) - UInt64(layer.address) else { continue }
+            guard rowOffset <= UInt64(UInt32.max) - UInt64(layer.address) else {
+                if !blend {
+                    for x in 0..<width { base[y * pixelWidth + x] = 0xFF00_0000 }
+                }
+                continue
+            }
             let rowAddress = layer.address + UInt32(rowOffset)
             let rowOutput = base + y * pixelWidth
             var filled = 0

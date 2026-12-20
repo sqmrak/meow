@@ -227,9 +227,9 @@ enum BrightonCydiaBootstrap {
     // repair stopped persistent ios without replacing their preferences or installed packages
     static func repairIfNeeded(rootFilesystem: URL, device: BrightonDevice = .iPodTouch4) throws -> Bool {
         let manager = FileManager.default
-        let values = try rootFilesystem.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true,
-              let originalSize = values.fileSize, originalSize > 0 else {
+        let values = try brightonHostFileInfo(rootFilesystem)
+        let originalSize = values.size
+        guard values.isRegularFile, !values.isSymbolicLink, originalSize > 0 else {
             throw HFSPlusError.unsupported("Cydia repair requires a regular ios disk")
         }
         // the session API also accepts raw block images, only HFS+ has an iOS file tree
@@ -274,13 +274,15 @@ enum BrightonCydiaBootstrap {
         let trust = try !wantsTrust || (builder.contains(trustPath) && builder.contains("/System/Library/LaunchDaemons/dev.brighton.trust.plist")
             && (try builder.contents(of: trustPath)) == Array(try trustHelper(firmware: device.services.firmware)))
         let ssh = try !wantsSSH || BrightonSSHBootstrap.isInstalled(in: builder, firmware: device.services.firmware)
+        // the PC keyboard reaches ios 6 through brighton_keys
+        let keys = try !wantsSSH || device.services.firmware != .ios6 || BrightonKeysBootstrap.isInstalled(in: builder)
         // the control program registers bundles locally during bootstrap and over ssh after boot
         let wantsCtl = cydia || builder.contains("/usr/libexec/brighton-cydia/bootstrap")
         let ctl = try !wantsCtl || BrightonCtlBootstrap.isInstalled(in: builder, firmware: device.services.firmware)
         // only known render-server jobs are migrated to the matching host GL driver
         let graphics = try RootFilesystemRecipe.hardwareGraphics(in: builder)
         let registration = try (device.services.firmware == .ios6) || !BrightonApplicationRegistration.update(in: builder)
-        if (!cydia || builder.contains("/.cydia_no_stash")) && trust && !nameChanged && apt && ssh && ctl && sources && methods && graphics && registration && !activationChanged && !servicesChanged && !stashingChanged && !capabilitiesChanged { return false }
+        if (!cydia || builder.contains("/.cydia_no_stash")) && trust && !nameChanged && apt && ssh && ctl && sources && methods && graphics && registration && keys && !activationChanged && !servicesChanged && !stashingChanged && !capabilitiesChanged { return false }
         if cydia {
             try preventStashing(in: builder)
             if !apt { try configureAPT(in: builder) }
@@ -289,6 +291,7 @@ enum BrightonCydiaBootstrap {
         }
         if !trust { try installTrust(in: builder, firmware: device.services.firmware) }
         if !ssh { try BrightonSSHBootstrap.install(in: builder, firmware: device.services.firmware) }
+        if !keys { try BrightonKeysBootstrap.install(in: builder) }
         if !ctl { try BrightonCtlBootstrap.install(in: builder, firmware: device.services.firmware) }
         if !graphics { try RootFilesystemRecipe.setHardwareGraphics(in: builder) }
         if volume.header.attributes & HFSPlusVolumeHeader.journaledAttribute != 0 { try builder.journal(size: 8 << 20) }

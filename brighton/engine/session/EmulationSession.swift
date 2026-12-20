@@ -198,7 +198,7 @@ final class EmulationSession {
         for region in platform.regions { bus.addRegion(region) }
 
 
-        let size = try FileManager.default.attributesOfItem(atPath: rootFilesystem.path)[.size] as? Int ?? 0
+        let size = try brightonHostFileInfo(rootFilesystem).size
         guard size > 0, UInt64(size) <= BrightonBlockDisk.maximumBytes else { throw SessionError.invalidDiskSize(size) }
         if let profile = BrightonBlockDisk.profile(for: kernel) {
             blockDisk = try BrightonBlockDisk(url: rootFilesystem, persistent: persistent, profile: profile)
@@ -253,13 +253,13 @@ final class EmulationSession {
         // translated code wherever this process may run generated code (on
         // iOS, once a debugger such as StikDebug has prepared memory for
         // it); the interpreter otherwise
-        cpu.dbt = DBTEngine(cpu: cpu)
+        cpu.dbt = ProcessInfo.processInfo.environment["BRIGHTON_NO_JIT"] == nil ? DBTEngine(cpu: cpu) : nil
         if cpu.dbt == nil {
             #if arch(arm64)
             recordDiagnostic(JITMemory.shared == nil ? "no executable memory (errno \(JITMemory.unavailableErrno)), the interpreter runs the ios"
                                                       : "the translator found no ios ram range, the interpreter runs the ios")
             #else
-            recordDiagnostic("the translator emits arm64, the interpreter runs the ios")
+            recordDiagnostic("no executable memory for the x86-64 translator, the interpreter runs the ios")
             #endif
         }
         KernelAcceleration.install(on: cpu)
@@ -512,6 +512,10 @@ final class EmulationSession {
     /// for real seconds after it was let go
     private static let longestHold: TimeInterval = 3
 
+    /// a click on a desktop button sends the press and the release together; held for no ios
+    /// time at all, the pin is back up before iOS reads it and the press is lost
+    private static let shortestHold: TimeInterval = 0.12
+
     /// Applies input, all at once except button releases. The ios
     /// clock runs several times slower than the host's while it's busy,
     /// and iOS tells a press from a hold by how long it lasts in its own
@@ -534,7 +538,7 @@ final class EmulationSession {
                 platform.handle(event)
                 buttonsDown[button] = (sent, cpu.virtualTime)
             } else if let down = buttonsDown.removeValue(forKey: button) {
-                let held = min(max(sent.timeIntervalSince(down.sent), 0), Self.longestHold)
+                let held = min(max(sent.timeIntervalSince(down.sent), Self.shortestHold), Self.longestHold)
                 releasesDue[button] = down.landed &+ UInt64(held * virtualTimePerHostSecond)
             } else {
                 platform.handle(event)
@@ -620,7 +624,10 @@ final class EmulationSession {
                 recordDiagnostic("jit totals: blocks=\(stats.blocksTranslated) deopts=\(stats.deopts) " +
                     "untranslated-arm=\(stats.notTranslatedARM) thumb=\(stats.notTranslatedThumb) " +
                     "tlb-exits=\(stats.exitReasons[2]) table-exits=\(stats.exitReasons[3]) " +
-                    "invalidations=\(stats.pagesInvalidated) flushes=\(stats.flushes) retired=\(cpu.retiredInstructionCount)")
+                    "invalidations=\(stats.pagesInvalidated) flushes=\(stats.flushes) retired=\(cpu.retiredInstructionCount) " +
+                    "entries=\(stats.entries) interpreted=\(stats.interpretedInPlace) rust-interpreted=\(stats.rustInterpretedInPlace) " +
+                    "leave-exits=\(stats.exitReasons[0]) limit-exits=\(stats.exitReasons[1]) link-exits=\(stats.exitReasons[4]) " +
+                    "links=\(stats.links) instructions-translated=\(stats.iosInstructionsTranslated) tlb-refilled=\(stats.tlbRefilled)")
             }
             if let blockDisk, let hit = cpu.hitBreakpoint, blockDisk.stops.contains(hit) {
                 do { _ = try blockDisk.handle(hit, cpu: cpu) }

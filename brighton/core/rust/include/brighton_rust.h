@@ -26,6 +26,16 @@ struct brighton_tlb {
     void **hosts[3];
     /* refills that left a usable entry, and refills that did not */
     uint64_t refilled, declined;
+    /* all six banks of tags (read, write and execute, each privileged then user) and the asids with entries, one bit
+       each: what a page invalidation by the rust interpreter clears */
+    uint32_t *all_tags;
+    uint64_t *used_asids;
+    /* dfsr, ifsr, dfar and ifar as the interpreter last left them, for the rust interpreter's reads */
+    uint32_t faults[4];
+    /* set by the rust interpreter when it invalidated tlb entries, for the engine to forget what it cached */
+    uint32_t invalidated;
+    /* where the exception vectors are (0 or 0xffff0000), for exceptions the rust interpreter takes */
+    uint32_t vectors;
 };
 
 /* walks the page tables for `address` and `access` (BRIGHTON_TLB_*), and when the walk succeeds writes the tag, page and
@@ -66,6 +76,25 @@ struct brighton_compile_output {
 
 /* returns 1 with a whole relocatable block, 0 for unsupported instructions or insufficient output capacity */
 uint32_t brighton_compile_block(const struct brighton_compile_config *config, struct brighton_compile_output *output);
+
+/* x86-64 hosts: the runtime stubs and the block compiler of core/rust/src/x64.rs. offsets are bytes from the start of the
+   code region, the runtime sits at its start */
+struct brighton_x64_layout {
+    uint32_t entry, dispatch, dispatch_link, exit, interpret, refill_read, refill_write, refill_execute, length;
+};
+
+/* writes the runtime for this host's calling convention, returns its length or 0 when it did not fit */
+uint32_t brighton_x64_runtime(uint8_t *bytes, uint32_t capacity, uint32_t tlb_entries, uint32_t table_entries,
+                              struct brighton_x64_layout *out);
+
+/* the same contract as brighton_compile_block, with `words` holding x86-64 bytes (word_count of them in 4-byte units):
+   a relocation of kind 0 is the rel32 at byte `index` of a jmp or call to runtime byte `target`, one of kind 1 the imm32
+   at byte `index` that takes the region byte offset of the link slot at block byte `target`, and link slots are the
+   byte offsets of 5-byte jmps */
+uint32_t brighton_x64_compile_block(const struct brighton_compile_config *config, struct brighton_compile_output *output);
+/* the same, starting with a call of snippet `index` (the context's snippet helper) that stands for the ios code up to `exit` */
+uint32_t brighton_x64_compile_snippet_block(const struct brighton_compile_config *config, struct brighton_compile_output *output,
+    uint32_t index, uint32_t exit);
 
 /* common instructions run on raw dbt context state, faults/devices/bank changes use the configured swift fallback */
 uint32_t brighton_interpret_in_place(void *context, uint32_t expected_next);

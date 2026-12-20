@@ -2,6 +2,42 @@ import XCTest
 @testable import BrightonEngine
 
 final class TLBRetryExecutionTests: XCTestCase {
+    func testBankSwitchAndSparsePageInvalidation() throws {
+        let memory = FlatPhysicalMemory(length: 1 << 20)
+        let cpu = ARMv7CPU(memory: memory)
+        cpu.reset()
+        cpu.linearMap = (virtualBase: 0, physicalBase: 0, length: 1 << 20)
+        try memory.writeWord32(0xE591_0000, at: 0)
+        try memory.writeWord32(0xEAFF_FFFE, at: 4)
+        try memory.writeWord32(0xEE08_2F37, at: 8) // invalidate by MVA
+        try memory.writeWord32(0xC02, at: 0x4000)
+        cpu.cp15.write(coprocessor: 15, opc1: 0, crn: 2, crm: 0, opc2: 0, value: 0x4000)
+        cpu.cp15.write(coprocessor: 15, opc1: 0, crn: 3, crm: 0, opc2: 0, value: 3)
+        cpu.cp15.write(coprocessor: 15, opc1: 0, crn: 1, crm: 0, opc2: 0, value: 1)
+        let dbt = try XCTUnwrap(DBTEngine(cpu: cpu))
+        cpu.dbt = dbt
+        cpu.registers[1] = 0x2000
+        cpu.registers[2] = 0x2000
+        var slots = [Int]()
+        for asid: UInt32 in [0, 63, 64, 127, 128, 191, 192, 255] {
+            cpu.cp15.write(coprocessor: 15, opc1: 0, crn: 13, crm: 0, opc2: 1, value: asid)
+            let index = Int(2 ^ ((asid &* 0x9E37_79B1) >> 20))
+            for bank in [0, 1, 1, 0] {
+                cpu.cpsr.rawValue = bank == 0 ? 0xD3 : 0xD0
+                cpu.registers.pc = 0
+                _ = dbt.run(budget: 1)
+                let slot = bank * ARMv7CPU.tlbEntries + index
+                XCTAssertEqual(cpu.tlbTags[slot], 0x2000 | cpu.tlbTagContext)
+                slots.append(slot)
+            }
+        }
+        let generation = cpu.tlbGeneration
+        cpu.registers.pc = 8
+        cpu.step()
+        XCTAssertEqual(cpu.tlbGeneration, generation + 1)
+        for slot in slots { XCTAssertEqual(cpu.tlbTags[slot], 0) }
+    }
+
     func testGeneratedLoadAndStoreRetryMissWithoutInterpreter() throws {
         let savedAsync = DBTEngine.asyncTranslation, savedRefill = DBTEngine.rustTLBRefill
         DBTEngine.asyncTranslation = false

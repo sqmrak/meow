@@ -146,6 +146,7 @@ DialogRoute<T> brightonDialogRoute<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   bool barrierDismissible = true,
+  bool blurBackdrop = true,
 }) {
   final navigator = Navigator.of(context, rootNavigator: true);
   return _BrightonDialogRoute<T>(
@@ -154,7 +155,7 @@ DialogRoute<T> brightonDialogRoute<T>({
     barrierDismissible: barrierDismissible,
     themes: InheritedTheme.capture(from: context, to: navigator.context),
     barrierColor: Colors.black.withValues(alpha: .42),
-    blurBackdrop: !MediaQuery.disableAnimationsOf(context),
+    blurBackdrop: blurBackdrop && !MediaQuery.disableAnimationsOf(context),
     animationStyle: MediaQuery.disableAnimationsOf(context)
         ? AnimationStyle.noAnimation
         : const AnimationStyle(
@@ -357,6 +358,60 @@ class BrightonConsoleHeading extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class BrightonConsoleInfo extends StatelessWidget {
+  const BrightonConsoleInfo({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.detail,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Icon(icon, color: colors.onSecondaryContainer),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: colors.onSecondaryContainer,
+                    ),
+                  ),
+                  if (detail case final text?)
+                    Text(
+                      text,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSecondaryContainer,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

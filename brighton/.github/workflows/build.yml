@@ -1,0 +1,170 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.host }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux
+            arch: x64
+            runner: ubuntu-24.04
+            extension: tar.gz
+          - host: linux
+            arch: arm64
+            runner: ubuntu-24.04-arm
+            extension: tar.gz
+          - host: windows
+            arch: x64
+            runner: windows-2022
+            extension: zip
+          - host: macos
+            arch: arm64
+            runner: macos-15
+            extension: dmg
+          - host: macos
+            arch: x64
+            runner: macos-15-intel
+            extension: dmg
+          - host: android
+            arch: arm64
+            runner: ubuntu-24.04
+            extension: apk
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - if: matrix.host == 'windows'
+        uses: ilammy/msvc-dev-cmd@v1
+      - if: matrix.host == 'linux' && matrix.arch == 'arm64'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL https://download.swift.org/swift-6.4.0-release/ubuntu2404-aarch64/swift-6.4.0-RELEASE/swift-6.4.0-RELEASE-ubuntu24.04-aarch64.tar.gz -o swift.tar.gz
+          echo '21eacfe571194717d269cc1e0030533bbee6131dfde82cd4f9cfbc2512e354a9  swift.tar.gz' | sha256sum -c -
+          mkdir swift
+          tar -xzf swift.tar.gz --strip-components=1 -C swift
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+          # flutter 3.35.7 ships only an x64 archive for linux
+          git clone --depth 1 --branch 3.35.7 https://github.com/flutter/flutter.git flutter
+          test "$(git -C flutter rev-parse HEAD)" = adc901062556672b4138e18a4dc62a4be8f4b3c2
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - if: matrix.host != 'macos' && (matrix.host != 'linux' || matrix.arch == 'x64')
+        uses: compnerd/gha-setup-swift@57fe462cd3c7b05ae8fcff79b00719312e305257
+        with:
+          swift-version: swift-6.4.0-release
+          swift-build: 6.4.0-RELEASE
+      - if: matrix.host != 'linux' || matrix.arch != 'arm64'
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+      - if: matrix.host == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang ninja-build cmake pkg-config libgtk-3-dev libssl-dev zlib1g-dev libegl-dev libgles-dev patchelf lld liblzma-dev
+          make BRIGHTON_HOST_CC=clang frame-test
+          cargo test --locked --release --manifest-path core/rust/Cargo.toml --features std
+          export BRIGHTON_CC="$(command -v clang)" BRIGHTON_SWIFTC="$(command -v swiftc)"
+          export CC=/usr/bin/clang CXX=/usr/bin/clang++
+          bash scripts/package_linux.sh
+      - if: matrix.host == 'macos'
+        run: |
+          export BRIGHTON_GRAPHICS="$RUNNER_TEMP/angle"
+          python3 scripts/ci_angle.py macos-${{ matrix.arch }} "$BRIGHTON_GRAPHICS"
+          bash scripts/package_macos.sh
+      - if: matrix.host == 'windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:BRIGHTON_GRAPHICS = "$env:RUNNER_TEMP\angle"
+          python -B -m unittest discover -s tests -p test_windows_runtime.py
+          python scripts/ci_angle.py windows-x64 $env:BRIGHTON_GRAPHICS
+          vcpkg install zlib:x64-windows-static-md --x-install-root="$env:RUNNER_TEMP\installed"
+          $env:BRIGHTON_ZLIB = "$env:RUNNER_TEMP\installed\x64-windows-static-md"
+          $libs = @(Get-ChildItem "$env:BRIGHTON_ZLIB\lib" -Filter '*.lib' -File)
+          if ($libs.Count -ne 1) { throw 'expected one static zlib library' }
+          if ($libs[0].Name -ne 'z.lib') {
+            Copy-Item $libs[0].FullName "$env:BRIGHTON_ZLIB\lib\z.lib"
+          }
+          $env:BRIGHTON_CC = Join-Path (Split-Path (Get-Command swiftc.exe).Source) clang.exe
+          ./scripts/package_windows.ps1
+      - if: matrix.host == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - if: matrix.host == 'android'
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;28.2.13676358'
+      - if: matrix.host == 'android'
+        run: |
+          export PATH="$ANDROID_HOME/build-tools/35.0.0:$PATH"
+          export BRIGHTON_NDK="$ANDROID_HOME/ndk/28.2.13676358"
+          llvm="$BRIGHTON_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export BRIGHTON_AR="$llvm/llvm-ar" BRIGHTON_RANLIB="$llvm/llvm-ranlib"
+          export BRIGHTON_CC="$llvm/clang"
+          export BRIGHTON_SWIFT_SDK=swift-6.4.0-RELEASE_android
+          export BRIGHTON_SWIFT_SDKS="$RUNNER_TEMP/swift-sdks"
+          mkdir -p "$BRIGHTON_SWIFT_SDKS"
+          curl -fsSL "https://download.swift.org/swift-6.4.0-release/android-sdk/swift-6.4.0-RELEASE/$BRIGHTON_SWIFT_SDK.artifactbundle.tar.gz" -o android-sdk.tar.gz
+          echo '21fb555122a3d801ad943d48df7ebffdd8824de61c25c180bb792d3edaee0b43  android-sdk.tar.gz' | sha256sum -c -
+          tar xzf android-sdk.tar.gz -C "$BRIGHTON_SWIFT_SDKS"
+          ANDROID_NDK_HOME="$BRIGHTON_NDK" bash "$BRIGHTON_SWIFT_SDKS/$BRIGHTON_SWIFT_SDK.artifactbundle/swift-android/scripts/setup-android-sdk.sh"
+          rustup target add aarch64-linux-android
+          curl -fsSL https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz -o openssl.tar.gz
+          echo '809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03  openssl.tar.gz' | sha256sum -c -
+          tar xzf openssl.tar.gz -C "$RUNNER_TEMP"
+          export BRIGHTON_OPENSSL_SOURCE="$RUNNER_TEMP/openssl-3.5.10"
+          export BRIGHTON_OPENSSL="$RUNNER_TEMP/openssl"
+          ./scripts/build_openssl_android.sh
+          bash scripts/package_android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: brighton-${{ matrix.host }}-${{ matrix.arch }}
+          path: build/dist/Brighton-v*.${{ matrix.extension }}
+          if-no-files-found: error
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: brighton-*
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          for suffix in linux-arm64.tar.gz linux-x64.tar.gz windows-x64.zip macos-arm64.dmg macos-x64.dmg; do
+            test -s "Brighton-$GITHUB_REF_NAME-$suffix"
+          done
+          sha256sum *.tar.gz *.zip *.dmg > SHA256SUMS.txt
+          flags=()
+          case "$GITHUB_REF_NAME" in
+            *-stable) ;;
+            *-*) flags+=(--prerelease) ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --generate-notes "${flags[@]}" *.tar.gz *.zip *.dmg SHA256SUMS.txt

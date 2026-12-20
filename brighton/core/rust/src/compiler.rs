@@ -61,18 +61,12 @@ fn bitmask(value: u32) -> Option<u32> {
         size = half;
     }
     let mask = if size == 32 { u32::MAX } else { (1u32 << size) - 1 };
-    let element = value & mask;
-    let ones = element.count_ones();
-    let run = (1u32 << ones) - 1;
-    for rotation in 0..size {
-        let rotated = if rotation == 0 { element } else { ((element >> rotation) | (element << (size - rotation))) & mask };
-        if rotated == run {
-            // no remainder here: its divide-by-zero panic pulls an unwinding object of core into the library
-            let immr = if rotation == 0 { 0 } else { size - rotation };
-            return Some(immr << 6 | ((!(size - 1) << 1) & 0x3f) | (ones - 1));
-        }
-    }
-    None
+    // only one zero-to-one transition per repeated element can start the run
+    let starts = (value & !value.rotate_left(1)) & mask;
+    if !starts.is_power_of_two() { return None; }
+    let immr = starts.trailing_zeros().wrapping_neg() & (size - 1);
+    let ones = (value & mask).count_ones();
+    Some(immr << 6 | ((!(size - 1) << 1) & 0x3f) | (ones - 1))
 }
 
 impl Emitter<'_> {
@@ -119,6 +113,11 @@ impl Emitter<'_> {
     fn read(&mut self, rd: u32, guest: u32, pc: u32) {
         if guest == 15 { self.constant(rd, pc); } else { self.load(rd, 19, guest * 4); }
     }
+    fn alu_source(&mut self, guest: u32, previous: Option<u32>, scratch: u32, pc: u32) -> u32 {
+        if previous == Some(guest) { return 2; }
+        self.read(scratch, guest, pc);
+        scratch
+    }
     fn logical(&mut self, op: u32, rd: u32, rn: u32, rm: u32, invert: bool) {
         self.word(0x0a00_0000 | op << 29 | (invert as u32) << 21 | rm << 16 | rn << 5 | rd);
     }
@@ -154,8 +153,8 @@ impl Emitter<'_> {
                 self.read(1, rm, pc);
                 if kind == 0 && amount == 0 { return; }
                 if kind == 3 && amount == 0 {
-                    self.shifted(2, 3, 0, 31);
-                    self.word(0x2a41_0441); // orr w1, w2, w1, lsr #1
+                    self.shifted(4, 3, 0, 31);
+                    self.word(0x2a41_0481); // orr w1, w4, w1, lsr #1
                     self.read(3, rm, pc);
                     self.extract(3, 3, 0, 1);
                 } else if amount == 0 {
@@ -170,16 +169,15 @@ impl Emitter<'_> {
     }
     /// n and z from w2, c from w3, v from the nzcv in x13
     fn logical_flags(&mut self) {
-        self.word(0x7100_005f); self.word(0xd53b_420e);
-        self.mask(14, 14, 0xc000_0000); self.mask(13, 13, 0x1000_0000);
-        self.shifted(3, 3, 0, 29); self.logical(1, 14, 14, 3, false); self.logical(1, 14, 14, 13, false);
-        self.word(0xd51b_420e);
+        self.word(0x3303_006d); // bfi w13, w3, #29, #1
+        self.result_flags();
     }
     /// n and z from w2, c and v from the nzcv in x13
     fn result_flags(&mut self) {
-        self.word(0x7100_005f); self.word(0xd53b_420e);
-        self.mask(14, 14, 0xc000_0000); self.mask(13, 13, 0x3000_0000);
-        self.logical(1, 14, 14, 13, false); self.word(0xd51b_420e);
+        self.word(0x7100_005f);
+        self.word(0xd53b_420e);
+        self.word(0x3300_75ae); // bfxil w14, w13, #0, #30
+        self.word(0xd51b_420e);
     }
     fn add_constant(&mut self, rd: u32, rn: u32, value: u32) {
         if value < 4096 { self.word(0x1100_0000 | value << 10 | rn << 5 | rd); }
@@ -297,11 +295,13 @@ impl Emitter<'_> {
         }
     }
     /// emits one instruction, true when the block ends with it. `conditional` is under a skip the caller patches
-    fn instruction(&mut self, instruction: Instruction, pc: u32, size: u32, count: u32, conditional: bool) -> Option<bool> {
+    fn instruction(&mut self, instruction: Instruction, pc: u32, size: u32, count: u32, conditional: bool, previous: Option<u32>) -> Option<bool> {
         let next = pc.wrapping_add(size);
         let operand_pc = pc.wrapping_add(if self.config.thumb == 0 { 8 } else { 4 });
         match instruction {
             Instruction::Alu { op, flags, rd, rn, operand } => {
+                // an arm write to pc interworks, the swift translators take it
+                if rd == 15 && self.config.thumb == 0 && !(8..=11).contains(&op) { return None; }
                 let arithmetic = matches!(op, 2..=7 | 10 | 11);
                 let immediate = if let Operand::Immediate(value, carry) = operand { Some((value, carry)) } else { None };
                 // add and sub of a 12-bit immediate, and the logical ops of an encodable mask, are one instruction. a negated
@@ -317,39 +317,46 @@ impl Emitter<'_> {
                     12 => bitmask(value).map(|field| 0x3200_0000 | field << 10), 14 => bitmask(!value).map(|field| 0x1200_0000 | field << 10),
                     ORN => bitmask(!value).map(|field| 0x3200_0000 | field << 10), _ => None,
                 });
+                let lhs = if matches!(op, 13 | 15) { 31 } else { self.alu_source(rn, previous, 0, operand_pc) };
                 if let Some((subtract, value)) = quick {
-                    self.read(0, rn, operand_pc);
-                    self.word(match (subtract, flags) { (false, false) => 0x1100_0002, (false, true) => 0x3100_0002,
-                        (true, false) => 0x5100_0002, _ => 0x7100_0002 } | value << 10);
+                    self.word(0x1100_0002 | (subtract as u32) << 30 | (flags as u32) << 29 | value << 10 | lhs << 5);
                 } else if let (Some((value, carry)), true) = (immediate, logical.is_some() || op == 13 || op == 15) {
-                    if flags {
-                        self.word(0xd53b_420d); // mrs x13, nzcv
-                        if let Some(carry) = carry { self.constant(3, carry as u32); } else { self.extract(3, 13, 29, 1); }
-                    }
+                    if flags { self.word(0xd53b_420d); }
                     match logical {
-                        Some(word) => { self.read(0, rn, operand_pc); self.word(word | 2); }
+                        Some(word) => self.word(word | lhs << 5 | 2),
                         None => self.constant(2, if op == 13 { value } else { !value }),
                     }
-                    if flags { self.logical_flags(); }
+                    if flags {
+                        if let Some(carry) = carry {
+                            self.constant(3, carry as u32);
+                            self.logical_flags();
+                        } else { self.result_flags(); }
+                    }
                 } else {
-                self.operand(operand, operand_pc, flags && !arithmetic || matches!(operand, Operand::Register(_, 3, 0)));
-                self.read(0, rn, operand_pc);
-                let flag_bit = if flags { 0x2000_0000 } else { 0 };
-                let word = match op {
-                    2 | 10 => 0x4b01_0002 | flag_bit,
-                    3 => 0x4b00_0022 | flag_bit,
-                    4 | 11 => 0x0b01_0002 | flag_bit,
-                    5 => 0x1a01_0002 | flag_bit,
-                    6 => 0x5a01_0002 | flag_bit,
-                    7 => 0x5a00_0022 | flag_bit,
-                    _ => 0,
-                };
-                if arithmetic { self.word(word); } else {
-                    match op { 0 | 8 => self.logical(0, 2, 0, 1, false), 1 | 9 => self.logical(2, 2, 0, 1, false),
-                        12 => self.logical(1, 2, 0, 1, false), 13 => self.logical(1, 2, 31, 1, false),
-                        14 => self.logical(0, 2, 0, 1, true), ORN => self.logical(1, 2, 0, 1, true), _ => self.logical(1, 2, 31, 1, true) }
-                    if flags { self.logical_flags(); }
-                }
+                    let plain = matches!(operand, Operand::Register(_, 0, 0));
+                    let rhs = if let Operand::Register(rm, 0, 0) = operand {
+                        if flags && !arithmetic { self.word(0xd53b_420d); }
+                        self.alu_source(rm, previous, 1, operand_pc)
+                    } else {
+                        self.operand(operand, operand_pc, flags && !arithmetic || matches!(operand, Operand::Register(_, 3, 0)));
+                        1
+                    };
+                    if arithmetic {
+                        let base = match op {
+                            2 | 3 | 10 => 0x4b00_0002,
+                            4 | 11 => 0x0b00_0002,
+                            5 => 0x1a00_0002,
+                            _ => 0x5a00_0002,
+                        };
+                        let (a, b) = if matches!(op, 3 | 7) { (rhs, lhs) } else { (lhs, rhs) };
+                        self.word(base | (flags as u32) << 29 | b << 16 | a << 5);
+                    } else {
+                        let kind = match op { 0 | 8 | 14 => 0, 1 | 9 => 2, _ => 1 };
+                        self.logical(kind, 2, lhs, rhs, matches!(op, 14 | 15 | ORN));
+                        if flags {
+                            if plain { self.result_flags(); } else { self.logical_flags(); }
+                        }
+                    }
                 }
                 if rd == 15 && !(8..=11).contains(&op) {
                     // a thumb add or mov into pc stays in thumb
@@ -593,6 +600,15 @@ impl Emitter<'_> {
                 return Some(true);
             }
             Instruction::Nop => {},
+            // the swift translators take these on arm64
+            Instruction::MultiplyAccumulate { .. } | Instruction::MultiplyLong { .. } | Instruction::Exclusive { .. } |
+            Instruction::ClearExclusive | Instruction::TableBranch { .. } | Instruction::AluShifted { .. } |
+            Instruction::BitInsert { .. } | Instruction::ExtendAdd { .. } | Instruction::BranchToThumb { .. } |
+            Instruction::VectorLogical { .. } | Instruction::VectorAdd { .. } | Instruction::VectorShift { .. } |
+            Instruction::VectorExtract { .. } | Instruction::VectorReverse { .. } | Instruction::VectorImmediate { .. } |
+            Instruction::VectorDuplicate { .. } | Instruction::VectorElements { .. } | Instruction::VectorTransfer { .. } | Instruction::VectorMoveTwo { .. } |
+            Instruction::SaturatingBytes { .. } | Instruction::Extend16 { .. } | Instruction::NeonExtra { .. } | Instruction::VfpExtra { .. } | Instruction::MultiplyHigh { .. } | Instruction::Pack { .. } |
+            Instruction::SupervisorCall | Instruction::StoreReturnState { .. } => return None,
         }
         Some(false)
     }
@@ -615,6 +631,7 @@ pub unsafe extern "C" fn brighton_compile_block(config: *const CompileConfig, ou
     let mut count = 0;
     // the itstate of the instruction being made, 0 outside an it block
     let mut it_state = 0u32;
+    let mut previous = None;
     while count < 96 {
         let at_stop = pc != config.virtual_address && !config.stops.is_null() &&
             core::slice::from_raw_parts(config.stops, config.stop_count as usize).binary_search(&pc).is_ok();
@@ -657,9 +674,14 @@ pub unsafe extern "C" fn brighton_compile_block(config: *const CompileConfig, ou
         let conditional = if condition != 14 {
             let index = e.position(); e.word(0x5400_0000 | (condition ^ 1)); Some(index)
         } else { None };
-        let ended = match e.instruction(instruction, pc, size, count, conditional.is_some()) { Some(ended) => ended, None => return 0 };
+        let ended = match e.instruction(instruction, pc, size, count, conditional.is_some(), previous) { Some(ended) => ended, None => return 0 };
         count += 1;
         e.output.instructions = count;
+        // only an unconditional ALU write leaves a known guest value in w2 on every path
+        previous = match instruction {
+            Instruction::Alu { rd, op, .. } if conditional.is_none() && !(8..=11).contains(&op) => Some(rd),
+            _ => None,
+        };
         if let Some(skip) = conditional { e.patch(skip, e.position(), true); }
         it_state = advance_it(it_state);
         if ended {

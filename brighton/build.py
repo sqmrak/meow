@@ -152,7 +152,6 @@ def build(args):
 
     if windows:
         shared = [graphics / "bin", zlib / "bin", *runtime_paths]
-        shared += [Path(path) for path in os.environ.get("PATH", "").split(os.pathsep) if path]
         windows_libraries(binaries, shared, args.output)
     elif mac:
         mac_graphics(graphics, binaries, args.output)
@@ -165,7 +164,7 @@ def build(args):
         shutil.copy2(ROOT / "scripts" / name, scripts / name)
     for name in ("prebuilt", "cydia"):
         shutil.copytree(ROOT / "ios-tools" / name, args.output / "ios-tools" / name,
-                        dirs_exist_ok=True, ignore=shutil.ignore_patterns("first_boot_state.plist"))
+                        dirs_exist_ok=True)
 
     for binary in binaries:
         check = subprocess.run([binary], cwd=args.output, capture_output=True, text=True)

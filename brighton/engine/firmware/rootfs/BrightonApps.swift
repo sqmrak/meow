@@ -14,28 +14,65 @@ public struct BrightonApp: Equatable {
 
 enum BrightonApps {
     static let root = "/Applications"
+    /// where installd keeps user apps, each in a container of its own
+    static let userApplications = "/private/var/mobile/Applications"
     private static let protectedIdentifiers: Set<String> = ["com.saurik.Cydia"]
     private static let iconLimit = 512 << 10
     private static let infoLimit = 4 << 20
 
+    /// an app bundle outside Apple's own: a system app of /Applications, or a user app with its container
+    struct InstalledBundle {
+        let identifier: String
+        let bundle: String
+        let container: String?
+        let info: [String: Any]
+    }
+
+    static func installedBundles(in builder: RootFilesystemBuilder) throws -> [InstalledBundle] {
+        var found: [InstalledBundle] = []
+        func add(_ bundle: String, container: String?) throws {
+            guard builder.isFolder(at: bundle), let info = try info(of: bundle, in: builder),
+                  let identifier = info["CFBundleIdentifier"] as? String, !identifier.hasPrefix("com.apple.") else { return }
+            found.append(InstalledBundle(identifier: identifier, bundle: bundle, container: container, info: info))
+        }
+        let applications = try builder.resolvedPath(root)
+        if builder.isFolder(at: applications) {
+            for child in try builder.children(of: applications) where child.name.hasSuffix(".app") {
+                try add(applications + "/" + child.name, container: nil)
+            }
+        }
+        if builder.isFolder(at: userApplications) {
+            for container in try builder.children(of: userApplications) {
+                let home = userApplications + "/" + container.name
+                guard builder.isFolder(at: home), !builder.isSymbolicLink(at: home) else { continue }
+                for child in try builder.children(of: home) where child.name.hasSuffix(".app") {
+                    try add(home + "/" + child.name, container: home)
+                }
+            }
+        }
+        return found
+    }
+
     /// every bundle outside Apple's own, sorted by name
     static func list(in builder: RootFilesystemBuilder, icons: Bool = true) throws -> [BrightonApp] {
-        let applications = try builder.resolvedPath(root)
-        guard builder.isFolder(at: applications) else { return [] }
         var apps: [BrightonApp] = []
-        for child in try builder.children(of: applications) where child.name.hasSuffix(".app") {
-            let bundle = applications + "/" + child.name
-            guard builder.isFolder(at: bundle), let info = try info(of: bundle, in: builder),
-                  let identifier = info["CFBundleIdentifier"] as? String, !identifier.hasPrefix("com.apple.") else { continue }
-            let folder = String(child.name.dropLast(4))
+        for installed in try installedBundles(in: builder) {
+            let info = installed.info
+            let folder = String(installed.bundle.split(separator: "/").last!.dropLast(4))
             let name = (info["CFBundleDisplayName"] as? String).flatMap { $0.isEmpty ? nil : $0 }
                 ?? (info["CFBundleName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? folder
-            apps.append(BrightonApp(folder: folder, name: name, bundleIdentifier: identifier,
+            apps.append(BrightonApp(folder: folder, name: name, bundleIdentifier: installed.identifier,
                                     version: (info["CFBundleShortVersionString"] as? String) ?? (info["CFBundleVersion"] as? String) ?? "",
-                                    icon: icons ? try icon(of: bundle, info: info, in: builder) : nil,
-                                    isProtected: protectedIdentifiers.contains(identifier)))
+                                    icon: icons ? try icon(of: installed.bundle, info: info, in: builder) : nil,
+                                    isProtected: protectedIdentifiers.contains(installed.identifier)))
         }
         return apps.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    /// what removing the app of a folder name takes away: the whole container of a user app, with its data
+    static func removablePath(folder: String, in builder: RootFilesystemBuilder) throws -> String? {
+        guard let installed = try installedBundles(in: builder).first(where: { $0.bundle.hasSuffix("/" + folder + ".app") }) else { return nil }
+        return installed.container ?? installed.bundle
     }
 
     static func info(of bundle: String, in builder: RootFilesystemBuilder) throws -> [String: Any]? {

@@ -10,6 +10,7 @@ import 'about.dart';
 import 'chrome.dart';
 import 'desktop.dart';
 import 'immersive.dart';
+import 'journal.dart';
 import 'localization.dart';
 import 'motion.dart';
 import 'terminal.dart';
@@ -73,9 +74,36 @@ class _BrightonAppState extends State<BrightonApp> {
     final base = ThemeData(
       useMaterial3: true,
       fontFamily: 'Rubik',
+      fontFamilyFallback: const ['Brighton Sans SC'],
       colorScheme: colors,
     );
-    final type = base.textTheme;
+    final defaults = base.textTheme;
+    final type = defaults.copyWith(
+      headlineLarge: defaults.headlineLarge?.copyWith(
+        fontVariations: const [FontVariation.weight(650)],
+      ),
+      titleLarge: defaults.titleLarge?.copyWith(
+        fontVariations: const [FontVariation.weight(650)],
+      ),
+      titleMedium: defaults.titleMedium?.copyWith(
+        fontVariations: const [FontVariation.weight(600)],
+      ),
+      titleSmall: defaults.titleSmall?.copyWith(
+        fontVariations: const [FontVariation.weight(600)],
+      ),
+      bodyLarge: defaults.bodyLarge?.copyWith(
+        fontVariations: const [FontVariation.weight(450)],
+      ),
+      bodyMedium: defaults.bodyMedium?.copyWith(
+        fontVariations: const [FontVariation.weight(450)],
+      ),
+      bodySmall: defaults.bodySmall?.copyWith(
+        fontVariations: const [FontVariation.weight(450)],
+      ),
+      labelLarge: defaults.labelLarge?.copyWith(
+        fontVariations: const [FontVariation.weight(600)],
+      ),
+    );
     return MaterialApp(
       title: 'Brighton',
       themeAnimationDuration:
@@ -96,32 +124,7 @@ class _BrightonAppState extends State<BrightonApp> {
       supportedLocales: BrightonStrings.supportedLocales,
       debugShowCheckedModeBanner: false,
       theme: base.copyWith(
-        textTheme: type.copyWith(
-          headlineLarge: type.headlineLarge?.copyWith(
-            fontVariations: const [FontVariation.weight(800)],
-          ),
-          titleLarge: type.titleLarge?.copyWith(
-            fontVariations: const [FontVariation.weight(800)],
-          ),
-          titleMedium: type.titleMedium?.copyWith(
-            fontVariations: const [FontVariation.weight(700)],
-          ),
-          titleSmall: type.titleSmall?.copyWith(
-            fontVariations: const [FontVariation.weight(700)],
-          ),
-          bodyLarge: type.bodyLarge?.copyWith(
-            fontVariations: const [FontVariation.weight(500)],
-          ),
-          bodyMedium: type.bodyMedium?.copyWith(
-            fontVariations: const [FontVariation.weight(500)],
-          ),
-          bodySmall: type.bodySmall?.copyWith(
-            fontVariations: const [FontVariation.weight(500)],
-          ),
-          labelLarge: type.labelLarge?.copyWith(
-            fontVariations: const [FontVariation.weight(700)],
-          ),
-        ),
+        textTheme: type,
         progressIndicatorTheme: ProgressIndicatorThemeData(
           color: colors.primary,
           linearTrackColor: colors.secondaryContainer,
@@ -133,10 +136,7 @@ class _BrightonAppState extends State<BrightonApp> {
           borderRadius: BorderRadius.circular(8),
         ),
         appBarTheme: AppBarTheme(
-          titleTextStyle: type.titleLarge?.copyWith(
-            color: colors.onSurface,
-            fontVariations: const [FontVariation.weight(800)],
-          ),
+          titleTextStyle: type.titleLarge?.copyWith(color: colors.onSurface),
         ),
         popupMenuTheme: PopupMenuThemeData(
           color: colors.surfaceContainerHigh,
@@ -180,9 +180,7 @@ class _BrightonAppState extends State<BrightonApp> {
                   horizontal: 22,
                   vertical: 12,
                 ),
-                textStyle: type.labelLarge?.copyWith(
-                  fontVariations: const [FontVariation.weight(750)],
-                ),
+                textStyle: type.labelLarge,
               ).copyWith(
                 shape: WidgetStateProperty.resolveWith(
                   (states) => RoundedRectangleBorder(
@@ -587,12 +585,14 @@ class _ConsoleState extends State<_Console> {
     }
     final colors = Theme.of(context).colorScheme;
     final message = _error ?? status?['message'] as String?;
+    final release = status?['guestRelease'] as String?;
+    final resolution = status?['panelResolution'] as String?;
     final ready = fileMask == 7;
     final canConfigure = status != null && !busy && !ready && !hasSession;
     final showPreparation = preparing || !ready && !hasSession;
     final label = switch ((running, busy, hasSession, fileMask)) {
       (_, true, _, _) => context.strings.busy,
-      (true, _, _, _) => context.strings.iosRunning,
+      (true, _, _, _) => null,
       (_, _, true, _) => context.strings.diskOpen,
       (_, _, _, 7) => null,
       _ =>
@@ -606,7 +606,8 @@ class _ConsoleState extends State<_Console> {
             message != label &&
             (!running ||
                 (message != context.strings.deviceStarted &&
-                    message != context.strings.deviceRunning))
+                    message != context.strings.deviceRunning &&
+                    message != context.strings.iosRunning))
         ? message
         : null;
 
@@ -815,6 +816,16 @@ class _ConsoleState extends State<_Console> {
                                             color: colors.onSurfaceVariant,
                                           ),
                                         ),
+                                      if (release != null &&
+                                          release.trim().isNotEmpty &&
+                                          release != 'null') ...[
+                                        const SizedBox(height: 16),
+                                        BrightonConsoleInfo(
+                                          icon: Icons.phone_android_outlined,
+                                          title: release,
+                                          detail: resolution,
+                                        ),
+                                      ],
                                       if ((busy && !preparing) ||
                                           (status == null &&
                                               _error == null)) ...[
@@ -862,13 +873,8 @@ class _ConsoleState extends State<_Console> {
                                             target:
                                                 status?['targetMips']
                                                     as double?,
-                                            release: running
-                                                ? null
-                                                : (status?['guestRelease']
-                                                      as String?),
-                                            resolution:
-                                                status?['panelResolution']
-                                                    as String?,
+                                            release: running ? null : release,
+                                            resolution: resolution,
                                           ),
                                         ),
                                       ],
@@ -1024,51 +1030,18 @@ class _JournalState extends State<_Journal> {
   late Future<String?> _log = _commands.invokeMethod<String>('log');
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: brightonAppBar(
-        context,
-        Text(context.strings.journal),
-        actions: [
-          IconButton(
-            tooltip: context.strings.refreshJournal,
-            onPressed: () =>
-                setState(() => _log = _commands.invokeMethod<String>('log')),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: FutureBuilder<String?>(
-        future: _log,
-        builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final log = snapshot.data?.trim();
-          return SafeArea(
-            top: false,
-            bottom: false,
-            child: Scrollbar(
-              child: SingleChildScrollView(
-                primary: true,
-                padding: _pagePadding(context),
-                child: SelectableText(
-                  snapshot.hasError
-                      ? context.strings.journalReadError
-                      : log == null || log.isEmpty || log == 'null'
-                      ? context.strings.journalEmpty
-                      : log,
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-EdgeInsets _pagePadding(BuildContext context) {
-  final bottom = MediaQuery.viewPaddingOf(context).bottom;
-  return EdgeInsets.fromLTRB(16, 12, 16, bottom > 16 ? bottom : 16);
+  Widget build(BuildContext context) => FutureBuilder<String?>(
+    future: _log,
+    builder: (context, snapshot) => BrightonJournal(
+      log: snapshot.data,
+      loading: snapshot.connectionState == ConnectionState.waiting,
+      error: snapshot.hasError,
+      onRefresh: () {
+        final request = _commands.invokeMethod<String>('log');
+        setState(() {
+          _log = request;
+        });
+      },
+    ),
+  );
 }

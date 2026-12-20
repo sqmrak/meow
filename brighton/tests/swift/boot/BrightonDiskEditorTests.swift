@@ -88,10 +88,23 @@ final class BrightonDiskEditorTests: XCTestCase {
         XCTAssertEqual([app.folder, app.name, app.version, String(app.isProtected)], ["Test", "Test", "2.5", "false"])
         XCTAssertEqual(app.icon.map(Data.init), Self.icon)
         XCTAssertFalse(reopened.exists("/private/var/mobile/Library/Caches/com.apple.mobile.installation.plist"))
-        XCTAssertThrowsError(try reopened.installIPAs([try ipa()], staging: staging), "the same bundle twice")
+        // a user app, as installd lays them out: its own container, owned by mobile, beside its data folders
+        let containers = try reopened.children(of: "/private/var/mobile/Applications").filter { reopened.exists("/private/var/mobile/Applications/\($0)/Test.app/Info.plist") }
+        XCTAssertEqual(containers.count, 1)
+        let home = "/private/var/mobile/Applications/" + containers[0]
+        XCTAssertFalse(reopened.exists("/Applications/Test.app"))
+        for part in ["Documents", "Library/Preferences", "Library/Caches", "tmp"] { XCTAssertTrue(reopened.exists(home + "/" + part), part) }
 
-        try reopened.removeApp(folder: "Test")
+        // the same app again is an update: same container, the data kept
+        XCTAssertEqual(try reopened.installIPAs([try ipa()], staging: staging), ["Test.app"])
         try reopened.commit()
+        let updated = try BrightonDiskEditor(disk: disk)
+        XCTAssertEqual(try updated.children(of: "/private/var/mobile/Applications").filter { updated.exists("/private/var/mobile/Applications/\($0)/Test.app") }, containers)
+        XCTAssertTrue(updated.exists(home + "/Documents"))
+
+        try updated.removeApp(folder: "Test")
+        try updated.commit()
+        XCTAssertFalse(try BrightonDiskEditor(disk: disk).exists(home))
         XCTAssertFalse(try BrightonDiskEditor(disk: disk).apps().contains { $0.bundleIdentifier == "dev.brighton.test" })
     }
 
@@ -118,7 +131,7 @@ final class BrightonDiskEditorTests: XCTestCase {
         XCTAssertTrue(try editor.commit())
         let reopened = try BrightonDiskEditor(disk: disk)
         XCTAssertTrue(try reopened.apps().contains { $0.bundleIdentifier == "dev.brighton.big" })
-        XCTAssertTrue(reopened.exists("/Applications/Big.app/data.bin"))
+        XCTAssertTrue(try reopened.children(of: "/private/var/mobile/Applications").contains { reopened.exists("/private/var/mobile/Applications/\($0)/Big.app/data.bin") })
     }
 
     /// an app that cannot fit is refused from the sizes in its archive, before anything is unpacked, and the disk stays as it was

@@ -51,6 +51,12 @@ void main() {
 
       expect(find.text(setup), findsOneWidget);
       expect(find.byTooltip(settings), findsOneWidget);
+      if (locale.languageCode == 'zh') {
+        final title = tester.element(find.text(setup));
+        final style = Theme.of(title).textTheme.titleLarge!;
+        expect(style.fontFamily, 'Rubik');
+        expect(style.fontFamilyFallback, contains('Brighton Sans SC'));
+      }
     });
   }
 
@@ -229,6 +235,15 @@ void main() {
     }
 
     await sendStatus(fileMask: 0);
+    final setupInfo = find.byType(BrightonConsoleInfo);
+    expect(
+      find.descendant(of: setupInfo, matching: find.text('iOS 6.1.6 (10B500)')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: setupInfo, matching: find.text('640 × 960')),
+      findsOneWidget,
+    );
     expect(find.byType(ListView), findsNothing);
     expect(find.byType(BackdropFilter), findsNothing);
     final prepareButton = find.text('Подготовить iOS');
@@ -350,7 +365,7 @@ void main() {
         (_) {},
       );
       await tester.pumpAndSettle();
-      final label = find.text(running ? 'iOS работает' : 'Сообщение');
+      final label = find.text('Сообщение');
       final colors = Theme.of(tester.element(label)).colorScheme;
       expect(colors.brightness, light ? Brightness.light : Brightness.dark);
       final box = tester.widget<DecoratedBox>(
@@ -358,8 +373,6 @@ void main() {
       );
       final fill = (box.decoration as BoxDecoration).color;
       expect(fill, colors.surfaceContainerHigh);
-      if (running)
-        expect(tester.widget<Text>(label).style?.color, colors.onSurface);
       expect(
         tester.widget<Text>(find.text('Сообщение')).style?.color,
         colors.onSurfaceVariant,
@@ -732,6 +745,55 @@ void main() {
     );
   });
 
+  testWidgets('journal copies the current log and disables copy when empty', (
+    tester,
+  ) async {
+    const commands = MethodChannel('dev.brighton.app/commands');
+    const status = MethodChannel('dev.brighton.app/status');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const rawLog = 'boot: first line\nlast line\n';
+    var log = rawLog;
+    String? copied;
+    messenger.setMockMethodCallHandler(status, (_) async => null);
+    messenger.setMockMethodCallHandler(commands, (call) async {
+      return call.method == 'log' ? log : null;
+    });
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        copied = (call.arguments as Map)['text'] as String;
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(status, null);
+      messenger.setMockMethodCallHandler(commands, null);
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    await tester.pumpWidget(const BrightonApp());
+    await messenger.handlePlatformMessage(
+      status.name,
+      const StandardMethodCodec().encodeSuccessEnvelope({'fileMask': 0}),
+      (_) {},
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Дополнительно'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Логи'));
+    await tester.pumpAndSettle();
+
+    final copy = find.widgetWithIcon(IconButton, Icons.copy_rounded);
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(copied, rawLog);
+    expect(find.text('Логи скопированы'), findsOneWidget);
+
+    log = '';
+    await tester.tap(find.widgetWithIcon(IconButton, Icons.refresh_rounded));
+    await tester.pumpAndSettle();
+    expect(tester.widget<IconButton>(copy).onPressed, isNull);
+  });
+
   testWidgets('about shows the installed version and opens developer links', (
     tester,
   ) async {
@@ -744,7 +806,9 @@ void main() {
     );
     messenger.setMockMethodCallHandler(commands, (call) async {
       calls.add(call.method);
-      return call.method == 'about' ? {'name': '1.2.3', 'build': 45} : null;
+      return call.method == 'about'
+          ? {'name': 'v2.0.0-stable', 'build': 2}
+          : null;
     });
 
     await tester.pumpWidget(const BrightonApp());
@@ -754,7 +818,8 @@ void main() {
     expect(find.text('Логи'), findsOneWidget);
     await tester.tap(find.text('О приложении'));
     await tester.pumpAndSettle();
-    expect(find.text('1.2.3 (45)'), findsOneWidget);
+    expect(find.text('v2.0.0-stable'), findsOneWidget);
+    expect(find.text('v2.0.0-stable (2)'), findsNothing);
     final telegram = find.text('t.me/sqmrakdev');
     await tester.scrollUntilVisible(telegram, 220);
     expect(find.text('sqmrak'), findsOneWidget);
@@ -971,14 +1036,11 @@ void main() {
         lessThan(tester.getRect(find.byType(BrightonConsoleCard)).left),
       );
       expect(find.text('brighton'), findsOneWidget);
-      expect(find.text('iOS работает'), findsOneWidget);
+      expect(find.text('iOS работает'), findsNothing);
+      expect(find.byType(BrightonConsoleStatus), findsNothing);
       final stop = tester.getCenter(find.text('Стоп'));
       final mips = tester.getCenter(find.text('375 MIPS'));
       expect(stop.dx, lessThan(mips.dx));
-      expect(
-        tester.getCenter(find.text('iOS работает')).dy,
-        greaterThan(stop.dy),
-      );
       expect(find.text('640 × 960'), findsOneWidget);
       await tester.tap(find.byTooltip('Полный экран'));
       await tester.pumpAndSettle();

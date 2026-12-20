@@ -39,8 +39,9 @@ public final class BrightonDiskEditor {
     private var changed = false
 
     public init(disk: URL) throws {
-        let values = try disk.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize, size > 1026 else {
+        let values = try brightonHostFileInfo(disk)
+        let size = values.size
+        guard values.isRegularFile, !values.isSymbolicLink, size > 1026 else {
             throw HFSPlusError.unsupported("editing needs a regular ios disk")
         }
         let input = try FileHandle(forReadingFrom: disk)
@@ -61,6 +62,12 @@ public final class BrightonDiskEditor {
     public func children(of path: String) throws -> [String] { try builder.children(of: path).map(\.name) }
     public func read(_ path: String) throws -> [UInt8] { try builder.contents(of: path) }
     public var freeBytes: UInt64 { builder.volumeFreeBytes }
+    /// removes a file or folder, as `rm -rf` would; written by `commit()`
+    public func removeItem(_ path: String) throws {
+        guard builder.contains(path) else { return }
+        try builder.remove(path)
+        changed = true
+    }
 
 
     /// Copies the apps of the ipa files into /Applications, and returns their names
@@ -77,7 +84,8 @@ public final class BrightonDiskEditor {
             throw Failure.unknownApp(folder)
         }
         guard !app.isProtected else { throw Failure.unknownApp(folder) }
-        try builder.remove(try builder.resolvedPath(BrightonApps.root) + "/" + folder + ".app")
+        guard let path = try BrightonApps.removablePath(folder: folder, in: builder) else { throw Failure.unknownApp(folder) }
+        try builder.remove(path)
         try forgetInstalledApps()
         changed = true
     }

@@ -35,6 +35,14 @@ final class JITMemory {
         let megabytes = ProcessInfo.processInfo.environment["BRIGHTON_JIT_REGION_MB"].flatMap { Int($0) } ?? 128
         return min(max(megabytes, 16), 128) << 20
     }()
+    #elseif arch(x86_64)
+    /// x86-64 code is two to three times the size of the arm64 the 64 MiB were picked for: 64 MiB evicted tens of
+    /// thousands of blocks a second while apps started. Its jumps reach 2 GiB, 256 MiB is set aside
+    /// `BRIGHTON_JIT_REGION_MB` picks 16 to 1024 MiB for measurements
+    static let regionSize: Int = {
+        let megabytes = ProcessInfo.processInfo.environment["BRIGHTON_JIT_REGION_MB"].flatMap { Int($0) } ?? 256
+        return min(max(megabytes, 16), 1024) << 20
+    }()
     #else
     static let regionSize = 64 << 20
     #endif
@@ -54,8 +62,8 @@ final class JITMemory {
     }
 
     private static func allocate() -> JITMemory? {
-        #if !arch(arm64)
-        // the block emitter generates arm64 instructions; x86-64 runs the interpreter
+        #if !arch(arm64) && !arch(x86_64)
+        // translated code is arm64 or x86-64
         return nil
         #elseif os(macOS)
         guard let region = mmap(nil, regionSize, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0),
@@ -68,6 +76,12 @@ final class JITMemory {
             unavailableErrno = errno
             return nil
         }
+        return JITMemory(executable: executable, writable: writable, size: regionSize, switchesWriteProtection: false)
+        #elseif os(Windows)
+        // a writable and an executable view of one section
+        var writable: UnsafeMutableRawPointer?
+        var mode = BrightonJITModeNone
+        guard let executable = brighton_jit_allocate(regionSize, &writable, &mode), let writable else { return nil }
         return JITMemory(executable: executable, writable: writable, size: regionSize, switchesWriteProtection: false)
         #else
         return nil

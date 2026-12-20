@@ -4,6 +4,9 @@ the android app shares its theme and translations with the desktop console. the
 desktop console runs ios 6.1.6 (10B500), ios 5.1.1 (9B206) and iphone os 3.1.1
 (7C145) using the native brighton runtime.
 
+see the [console guide](../../docs/hosts/flutter.md) for setup, disk paths and controls.
+see [standalone builds](../../docs/hosts/canary.md) for packaging on each host.
+
 build the runtime for your host first. see the [linux](../../linux/README.md),
 [macos](../../macos/README.md), and [windows](../../windows/README.md) commands.
 build the flutter app from this directory on the matching host.
@@ -42,6 +45,20 @@ python3 scripts/prepare_ios.py /path/to/firmware.ipsw /path/to/new-guest \
 the desktop console exposes the ios screen, mouse input, device buttons,
 logs, and the local ssh port. rebuild the runtime to see live mips and cpu
 graphs. 100% cpu means one logical core is fully used. stop ios to flush the
-disk before sharing the
-guest directory with another host application. macos builds run outside the
+disk before sharing the guest directory with another host application. macos builds run outside the
 app sandbox so they can open the selected runtime and guest directories.
+
+
+## chinese glyphs
+
+`BrightonSans-SC.otf` is a Noto Sans CJK SC subset under the SIL Open Font
+License 1.1. flutter uses it when Rubik lacks a glyph. it covers the simplified
+chinese interface and the desktop language picker. logs and imported text can
+contain glyphs outside the subset.
+
+after changing the chinese strings, run this from the checkout root with
+fonttools installed.
+
+```bash
+python3 scripts/subset_flutter_font.py /path/to/NotoSansCJK-Regular.ttc
+```

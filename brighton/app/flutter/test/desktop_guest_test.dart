@@ -17,7 +17,13 @@ void main() {
         ..setUint32(0, 1, Endian.little)
         ..setUint32(36 + 4, profile.device.length + 1, Endian.little);
       await tree.writeAsBytes(bytes);
-      expect(await DesktopGuest.fromTree(tree), profile);
+      expect(await DesktopGuest.fromTree(tree, preferred: profile), profile);
+      final disk = profile.tall ? DesktopGuest.ios6 : profile;
+      expect(await DesktopGuest.fromTree(tree), disk);
+      expect(
+        await DesktopGuest.fromTree(tree, preferred: DesktopGuest.ios6tall),
+        profile.device == DesktopGuest.ios6.device ? DesktopGuest.ios6tall : disk,
+      );
     }
     await tree.writeAsBytes([1, 0, 0, 0]);
     await expectLater(DesktopGuest.fromTree(tree), throwsFormatException);

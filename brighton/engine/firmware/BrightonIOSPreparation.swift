@@ -70,15 +70,12 @@ public enum BrightonIOSPreparation {
                     RootFilesystemRecipe.fileList(String(decoding: resource("boot_read_files_ios3.txt"), as: UTF8.self)),
                 interfaceArtwork: options?.enabled(BrightonDiskOptions.interfaceArtwork) ?? true)
         } else if !services.ios5 {
-            let firstBootState = resources.appendingPathComponent("first_boot_state.plist")
-            let useFirstBootState = options?.enabled(BrightonDiskOptions.fastBoot) != false
-                && FileManager.default.fileExists(atPath: firstBootState.path)
             try RootFilesystemRecipe.apply(to: builder,
                 keybagBootstrap: Array(resource("keybag_bootstrap.bin")),
                 syncDaemon: Array(resource("brighton_syncd.bin")),
                 networkDaemon: options?.enabled(BrightonDiskOptions.network) == false ? nil : Array(resource("brighton_netd.bin")),
                 bootLogo: Array(bootLogo),
-                firstBootState: useFirstBootState ? Data(contentsOf: firstBootState) : nil,
+                firstBootState: options?.enabled(BrightonDiskOptions.fastBoot) == false ? nil : resource("first_boot_state.plist"),
                 bootReadFiles: options?.enabled(BrightonDiskOptions.fastBoot) == false ? [] :
                     RootFilesystemRecipe.fileList(String(decoding: resource("boot_read_files.txt"), as: UTF8.self)),
                 interfaceArtwork: options?.enabled(BrightonDiskOptions.interfaceArtwork) ?? true)

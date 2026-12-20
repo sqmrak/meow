@@ -128,15 +128,14 @@ class _BrightonAboutState extends State<BrightonAbout> {
             FutureBuilder<Map<String, Object>?>(
               future: _about,
               builder: (context, snapshot) {
-                final version = snapshot.data?['name'] as String?;
-                final build = snapshot.data?['build'] as int?;
-                if (version == null || build == null) {
+                final version = (snapshot.data?['name'] as String?)?.trim();
+                if (version == null || version.isEmpty || version == 'null') {
                   return const SizedBox.shrink();
                 }
                 return Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: Text(
-                    '$version ($build)',
+                    version,
                     style: theme.textTheme.labelLarge?.copyWith(
                       color: colors.onPrimaryContainer,
                     ),

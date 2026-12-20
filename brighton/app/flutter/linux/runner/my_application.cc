@@ -8,6 +8,8 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   GtkWindow* window;
+  gint saved_width, saved_height;
+  gboolean saved_maximized;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -19,9 +21,36 @@ static void first_frame_cb(MyApplication* self, FlView *view)
 }
 
 static void window_call(FlMethodChannel*, FlMethodCall* call, gpointer data) {
-  GtkWindow* window = GTK_WINDOW(data);
+  MyApplication* self = MY_APPLICATION(data);
+  GtkWindow* window = self->window;
   const gchar* method = fl_method_call_get_name(call);
-  if (g_strcmp0(method, "minimize") == 0) {
+  if (g_strcmp0(method, "compact") == 0) {
+    double aspect = fl_value_get_float(fl_method_call_get_args(call));
+    GtkWidget* widget = GTK_WIDGET(window);
+    if (!self->saved_width) {
+      gtk_window_get_size(window, &self->saved_width, &self->saved_height);
+      self->saved_maximized = gtk_window_is_maximized(window);
+      if (self->saved_maximized) gtk_window_unmaximize(window);
+    }
+    GdkMonitor* monitor = gdk_display_get_monitor_at_window(
+        gtk_widget_get_display(widget), gtk_widget_get_window(widget));
+    GdkRectangle area;
+    gdk_monitor_get_workarea(monitor, &area);
+    gint height = static_cast<gint>(0.85 * MIN(area.height, area.width / aspect));
+    gtk_widget_set_size_request(widget, 1, 1);
+    GdkGeometry geometry{};
+    geometry.min_aspect = geometry.max_aspect = aspect;
+    gtk_window_set_geometry_hints(window, nullptr, &geometry, GDK_HINT_ASPECT);
+    gtk_window_resize(window, static_cast<gint>(height * aspect), height);
+  } else if (g_strcmp0(method, "restore") == 0) {
+    if (self->saved_width) {
+      gtk_window_set_geometry_hints(window, nullptr, nullptr, GdkWindowHints(0));
+      gtk_widget_set_size_request(GTK_WIDGET(window), 340, 360);
+      gtk_window_resize(window, self->saved_width, self->saved_height);
+      if (self->saved_maximized) gtk_window_maximize(window);
+      self->saved_width = 0;
+    }
+  } else if (g_strcmp0(method, "minimize") == 0) {
     gtk_window_iconify(window);
   } else if (g_strcmp0(method, "maximize") == 0) {
     if (gtk_window_is_maximized(window))
@@ -85,7 +114,7 @@ static void my_application_activate(GApplication* application) {
   FlMethodChannel* window_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "dev.brighton.app/window", FL_METHOD_CODEC(codec));
-  fl_method_channel_set_method_call_handler(window_channel, window_call, window, nullptr);
+  fl_method_channel_set_method_call_handler(window_channel, window_call, self, nullptr);
   g_object_set_data_full(G_OBJECT(view), "brighton-window-channel",
                          window_channel, g_object_unref);
 

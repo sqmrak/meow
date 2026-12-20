@@ -14,6 +14,7 @@ func usage() -> Never {
            BrightonDiskTool put DISK photo|inbox|file SOURCE [NAME]
            BrightonDiskTool ls DISK PATH
            BrightonDiskTool cat DISK PATH
+           BrightonDiskTool rm DISK PATH
            BrightonDiskTool resize DISK GIB
 
     """, stderr)
@@ -59,6 +60,10 @@ do {
     case "ls":
         guard arguments.count == 4 else { usage() }
         for name in try editor.children(of: arguments[3]) { print(name) }
+    case "rm":
+        guard arguments.count == 4 else { usage() }
+        try editor.removeItem(arguments[3])
+        print(try editor.commit() ? "removed \(arguments[3])" : "no such path")
     case "cat":
         guard arguments.count == 4 else { usage() }
         FileHandle.standardOutput.write(Data(try editor.read(arguments[3])))

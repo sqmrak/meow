@@ -96,9 +96,9 @@ public enum BrightonDiskResize {
     public static func resize(_ disk: URL, bytes: UInt64) throws {
         _ = try BrightonDiskOptions(bytes: bytes, flags: 0)
         let manager = FileManager.default
-        let attributes = try disk.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard attributes.isRegularFile == true, attributes.isSymbolicLink != true,
-              let originalSize = attributes.fileSize, originalSize > 0,
+        let attributes = try brightonHostFileInfo(disk)
+        let originalSize = attributes.size
+        guard attributes.isRegularFile, !attributes.isSymbolicLink, originalSize > 0,
               UInt64(originalSize) <= BrightonBlockDisk.maximumBytes else {
             throw HFSPlusError.unsupported("resize requires a regular ios disk, at most 16 GiB")
         }

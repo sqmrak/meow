@@ -8,10 +8,20 @@ import 'desktop_guest.dart';
 typedef DesktopFrame = ({int width, int height, Uint8List pixels});
 
 class DesktopFrames {
-  DesktopFrames({required this.onEndpoint, required this.onFrame});
+  DesktopFrames({required this.onEndpoint, required this.onFrame, this.onClipboard, this.onInstall});
 
   final void Function(int) onEndpoint;
   final void Function(DesktopFrame) onFrame;
+
+  /// text copied in the ios: the runtime sends it as a "frame" 0xFFFF wide whose height is its UTF-8 length
+  final void Function(String)? onClipboard;
+
+  /// how an install in the running ios went: a "frame" 0xFFFE wide, a status ('0' installed, '1' failed, '2' the
+  /// ios helper can't be reached) then a UTF-8 message
+  final void Function(int status, String message)? onInstall;
+  var _textIsInstall = false;
+  Uint8List? _text;
+  var _textLength = 0;
   final _header = Uint8List(6);
   var _headerLength = 0;
   var _endpointRead = false;
@@ -23,6 +33,23 @@ class DesktopFrames {
   void add(List<int> chunk) {
     var offset = 0;
     while (offset < chunk.length) {
+      final text = _text;
+      if (text != null) {
+        final count = (text.length - _textLength).clamp(0, chunk.length - offset);
+        text.setRange(_textLength, _textLength + count, chunk, offset);
+        _textLength += count;
+        offset += count;
+        if (_textLength == text.length) {
+          _text = null;
+          _textLength = 0;
+          if (_textIsInstall) {
+            onInstall?.call(text[0], utf8.decode(text.sublist(1), allowMalformed: true));
+          } else {
+            onClipboard?.call(utf8.decode(text, allowMalformed: true));
+          }
+        }
+        continue;
+      }
       final pixels = _pixels;
       if (pixels != null) {
         final count = (pixels.length - _frameLength).clamp(
@@ -62,6 +89,16 @@ class DesktopFrames {
       } else {
         _width = header.getUint16(0, Endian.little);
         _height = header.getUint16(2, Endian.little);
+        if (_width == 0xFFFF || _width == 0xFFFE) {
+          _textIsInstall = _width == 0xFFFE;
+          if (_height == 0) {
+            if (_textIsInstall) continue;
+            onClipboard?.call('');
+          } else {
+            _text = Uint8List(_height);
+          }
+          continue;
+        }
         if (_width == 0 || _width > 4096 || _height == 0 || _height > 4096) {
           throw const FormatException('invalid Brighton frame dimensions');
         }
@@ -71,7 +108,7 @@ class DesktopFrames {
   }
 
   void finish() {
-    if (_headerLength != 0 || _pixels != null) {
+    if (_headerLength != 0 || _pixels != null || _text != null) {
       throw const FormatException('truncated Brighton frame stream');
     }
   }
@@ -163,7 +200,7 @@ class DesktopSession {
     try {
       await lock.lock(FileLock.exclusive);
       File? netd;
-      if (profile == DesktopGuest.ios6) {
+      if (profile == DesktopGuest.ios6 || profile == DesktopGuest.ios6tall) {
         for (final name in [
           'brighton_netd_desktop.bin',
           'ios-tools/prebuilt/brighton_netd_desktop.bin',
@@ -181,6 +218,7 @@ class DesktopSession {
         environment: {
           'BRIGHTON_DESKTOP_PERFORMANCE': '1',
           'BRIGHTON_DESKTOP_FRAMES': '1',
+          if (profile.tall) 'BRIGHTON_PANEL_HEIGHT': '${profile.height}',
         },
       );
       return DesktopSession._(process, lock, frames, performance, log);

@@ -139,10 +139,20 @@ private enum BrightonRuntime {
     /// BRIGHTON_FORWARD_LAN in core/session/brighton_session.h
     static let forwardLAN: UInt32 = 1
 
+    static func isAbsolute(_ path: String) -> Bool {
+        if path.hasPrefix("/") { return true }
+        #if os(Windows)
+        let u = Array(path.utf8)
+        if u.count >= 3, (u[0] | 0x20) >= 0x61, (u[0] | 0x20) <= 0x7a, u[1] == 0x3a, u[2] == 0x5c || u[2] == 0x2f { return true }
+        if path.hasPrefix("\\\\") { return true }
+        #endif
+        return false
+    }
+
     static func path(_ bytes: UnsafePointer<CChar>?, length: Int) throws -> URL {
         guard let bytes, length > 0, length <= 4096 else { throw CocoaError(.fileReadInvalidFileName) }
         let raw = UnsafeBufferPointer(start: UnsafeRawPointer(bytes).assumingMemoryBound(to: UInt8.self), count: length)
-        guard !raw.contains(0), let path = String(bytes: raw, encoding: .utf8), path.hasPrefix("/") else {
+        guard !raw.contains(0), let path = String(bytes: raw, encoding: .utf8), BrightonRuntime.isAbsolute(path) else {
             throw CocoaError(.fileReadInvalidFileName)
         }
         return URL(fileURLWithPath: path)

@@ -7,7 +7,8 @@ import Foundation
 /// the kernel's own
 enum KernelAcceleration {
     static func install(on cpu: ARMv7CPU) {
-        guard let dbt = cpu.dbt else { return }
+        // BRIGHTON_NO_SNIPPETS leaves the kernel's own code, for comparisons
+        guard let dbt = cpu.dbt, ProcessInfo.processInfo.environment["BRIGHTON_NO_SNIPPETS"] == nil else { return }
         // `mach_absolute_time`'s read of the timebase: high word, low
         // word, high word again until the two highs agree. Called tens of
         // thousands of times a second while the UI animates, and each

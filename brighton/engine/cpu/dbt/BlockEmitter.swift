@@ -120,7 +120,6 @@ struct BlockEmitter {
     /// ios logical operations do
     mutating func setNZ(_ result: Int, carry: Carry) {
         a.mrsNZCV(x: 13)
-        a.and(w: 13, 13, imm: 0x3000_0000, scratch: 15)
         switch carry {
         case .keep: break
         case .register(let r): a.bfi(w: 13, r, lsb: 29, width: 1)
@@ -129,8 +128,7 @@ struct BlockEmitter {
         }
         a.tst(w: result, result)
         a.mrsNZCV(x: 14)
-        a.and(w: 14, 14, imm: 0xC000_0000, scratch: 15)
-        a.orr(w: 14, 14, 13)
+        a.bfi(w: 14, 13, lsb: 0, width: 30)
         a.msrNZCV(x: 14)
     }
 

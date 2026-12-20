@@ -4,6 +4,23 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
+    'desktop logs open a page with copy disabled when empty',
+    (tester) async {
+      await tester.pumpWidget(const BrightonApp());
+      await tester.tap(find.byTooltip('More options'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Logs'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No logs yet.'), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      final copy = find.widgetWithIcon(IconButton, Icons.copy_rounded);
+      expect(tester.widget<IconButton>(copy).onPressed, isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.linux}),
+  );
+
+  testWidgets(
     'desktop places the screen beside setup on wide windows',
     (tester) async {
       addTearDown(tester.view.resetPhysicalSize);
@@ -53,6 +70,11 @@ void main() {
         tester.getRect(find.byType(AppBar)).contains(tester.getCenter(title)),
         isTrue,
       );
+      tester.view.physicalSize = const Size(610, 404);
+      await tester.pumpAndSettle();
+      expect(screen, findsNothing);
+      expect(start.hitTestable(), findsOneWidget);
+
       tester.view.physicalSize = const Size(400, 360);
       await tester.pumpAndSettle();
       expect(screen, findsNothing);

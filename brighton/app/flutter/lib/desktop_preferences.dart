@@ -52,8 +52,11 @@ Future<DesktopPreferences> readDesktopPreferences(File? file) async {
     },
     performance: data['performance'] as bool? ?? desktopDefaults.performance,
     profile: DesktopGuest.values.firstWhere(
-      (guest) => guest.build == data['profile'],
-      orElse: () => desktopDefaults.profile,
+      (guest) => guest.name == data['profile'],
+      orElse: () => DesktopGuest.values.firstWhere(
+        (guest) => guest.build == data['profile'],
+        orElse: () => desktopDefaults.profile,
+      ),
     ),
   );
 }
@@ -75,7 +78,7 @@ Future<void> writeDesktopPreferences(
         'reduceMotion': value.reduceMotion,
         'scale': value.scale,
         'performance': value.performance,
-        'profile': value.profile.build,
+        'profile': value.profile.name,
         'language': value.language,
       }),
       flush: true,

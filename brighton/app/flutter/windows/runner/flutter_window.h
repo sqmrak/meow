@@ -2,7 +2,9 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
 
@@ -28,6 +30,20 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+
+  // Files dropped on the window go to Dart on "dev.brighton.app/drop" (the .ipa install)
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> drop_channel_;
+
+  // "dev.brighton.app/window": compact (the window shrinks to the phone, aspect = width / height) and restore
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> window_channel_;
+  WINDOWPLACEMENT placement_before_compact_{};
+  LONG_PTR saved_style_ = 0;
+  bool compact_ = false;
+  void Compact(double aspect);
+  void RestoreFromCompact();
+  WNDPROC view_procedure_ = nullptr;
+  void HandleDrop(HDROP drop);
+  static LRESULT CALLBACK ViewProcedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

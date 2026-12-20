@@ -1,7 +1,11 @@
 import Foundation
 
-/// Extracts ordinary single-app IPA archives into /Applications on the ios volume.
-/// This only copies app bundles; it does not run Apple's installer or register, sign, or launch apps
+/// Extracts ordinary single-app IPA archives as user apps on the ios volume, laid out the way installd leaves
+/// them: /private/var/mobile/Applications/UUID/NAME.app beside Documents, Library and tmp, all owned by mobile.
+/// A new version replaces the bundle in the app's own container, so its data stays. An app of the same
+/// identifier left in /Applications by older versions of Brighton is removed. Nothing is registered here:
+/// ios rebuilds its installation cache from the containers at boot, and SpringBoard masks the icons of
+/// user apps, which it never does for the system apps of /Applications
 enum IPAInstaller {
     struct InstalledApp {
         let name: String
@@ -23,7 +27,7 @@ enum IPAInstaller {
             case .unsupported(let detail): return "This IPA can't be installed: \(detail)"
             case .invalidArchive(let detail): return "Invalid IPA archive: \(detail)"
             case .unsafePath(let path): return "The IPA contains an unsafe path: \(path)"
-            case .alreadyInstalled(let app): return "An app named or identified as \(app) is already present in /Applications."
+            case .alreadyInstalled(let app): return "The selected IPAs hold \(app) twice."
             case .insufficientSpace: return "There isn't enough free space on the ios disk for this app. Make the disk larger in the settings or remove apps."
             case .insufficientDeviceSpace: return "There isn't enough free space on the phone to unpack this IPA."
             }
@@ -123,27 +127,30 @@ enum IPAInstaller {
         guard !builder.isSymbolicLink(at: applications) else {
             throw InstallError.unsupported("/Applications is a symbolic link")
         }
-        try ensureDirectory(applications, in: builder)
-        let existingNames = Set(try builder.children(of: applications).map { Self.collisionKey($0.name) })
-        for archive in archives where existingNames.contains(Self.collisionKey(archive.appName)) {
-            throw InstallError.alreadyInstalled(archive.appName)
-        }
-        for child in try builder.children(of: applications) where builder.isFolder(at: applications + "/" + child.name) {
-            let existingPath = applications + "/" + child.name + "/Info.plist"
-            guard builder.contains(existingPath), let data = try? Data(builder.contents(of: existingPath)),
-                  let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-                  let identifier = plist["CFBundleIdentifier"] as? String else { continue }
-            if identifiers.contains(Self.collisionKey(identifier)) || archives.contains(where: { Self.collisionKey($0.bundleIdentifier) == Self.collisionKey(identifier) }) {
-                throw InstallError.alreadyInstalled(identifier)
+        let installed = try BrightonApps.installedBundles(in: builder)
+        // where each app goes: the container of an installed copy of the same identifier, or a new one
+        var containers: [String] = []
+        var replaced: [String] = []
+        for archive in archives {
+            let key = Self.collisionKey(archive.bundleIdentifier)
+            var container: String?
+            for existing in installed where Self.collisionKey(existing.identifier) == key {
+                if let home = existing.container {
+                    if container == nil { container = home }
+                    replaced.append(existing.bundle)
+                } else {
+                    replaced.append(existing.bundle)
+                }
             }
+            containers.append(container ?? BrightonApps.userApplications + "/" + UUID().uuidString)
         }
 
         var destinations: [String: AppArchive] = [:]
         var totalPayload: UInt64 = 0
         var metadataReserve: UInt64 = 1 << 20
-        for archive in archives {
-            let bundlePath = applications + "/" + archive.appName
-            guard !builder.contains(bundlePath), destinations[Self.collisionKey(bundlePath)] == nil else {
+        for (index, archive) in archives.enumerated() {
+            let bundlePath = containers[index] + "/" + archive.appName
+            guard destinations[Self.collisionKey(bundlePath)] == nil else {
                 throw InstallError.alreadyInstalled(archive.appName)
             }
             destinations[Self.collisionKey(bundlePath)] = archive
@@ -164,31 +171,38 @@ enum IPAInstaller {
         guard !required.overflow, required.partialValue <= builder.volumeFreeBytes,
               builder.volumeFreeBytes - required.partialValue >= minimumFreeReserve else { throw InstallError.insufficientSpace }
 
-        for archive in archives {
-            let bundlePath = applications + "/" + archive.appName
-            try ensureDirectory(bundlePath, in: builder)
+        for bundle in replaced where builder.contains(bundle) { try builder.remove(bundle) }
+        try ensureDirectory(BrightonApps.userApplications, in: builder, owner: mobile)
+        for (index, archive) in archives.enumerated() {
+            let container = containers[index]
+            try ensureDirectory(container, in: builder, owner: mobile)
+            for part in ["Documents", "Library", "Library/Preferences", "Library/Caches", "tmp"] {
+                try ensureDirectory(container + "/" + part, in: builder, owner: mobile)
+            }
+            let bundlePath = container + "/" + archive.appName
+            try ensureDirectory(bundlePath, in: builder, owner: mobile)
             for item in archive.items where item.kind == .directory {
-                try ensureDirectory(bundlePath + "/" + item.relativePath, in: builder)
+                try ensureDirectory(bundlePath + "/" + item.relativePath, in: builder, owner: mobile)
             }
         }
-        for archive in archives {
-            let bundlePath = applications + "/" + archive.appName
+        for (index, archive) in archives.enumerated() {
+            let bundlePath = containers[index] + "/" + archive.appName
             for item in archive.items where item.kind == .file {
                 guard let sourceURL = item.sourceURL else { throw InstallError.invalidArchive("an extracted file is missing") }
                 let path = bundlePath + "/" + item.relativePath
                 try ensureBundleParents(for: item.relativePath, bundlePath: bundlePath, in: builder)
                 let mode = item.relativePath == archive.executable ? 0o755 : (item.mode == 0 ? 0o644 : item.mode & 0o777)
-                try builder.addFile(path, from: sourceURL, length: item.length, owner: 0, group: 0, mode: mode)
+                try builder.addFile(path, from: sourceURL, length: item.length, owner: mobile, group: mobile, mode: mode)
             }
         }
-        for archive in archives {
-            let bundlePath = applications + "/" + archive.appName
+        for (index, archive) in archives.enumerated() {
+            let bundlePath = containers[index] + "/" + archive.appName
             for item in archive.items where item.kind == .symbolicLink {
                 guard let target = item.linkTarget else { throw InstallError.invalidArchive("a symbolic link has no target") }
                 let path = bundlePath + "/" + item.relativePath
                 try ensureBundleParents(for: item.relativePath, bundlePath: bundlePath, in: builder)
                 try builder.addSymbolicLink(path, target: target,
-                                            owner: 0, group: 0, template: "/private/etc/fstab")
+                                            owner: mobile, group: mobile, template: "/private/etc/fstab")
             }
         }
         return archives.map { InstalledApp(name: $0.appName, bundleIdentifier: $0.bundleIdentifier, payloadBytes: $0.payloadBytes) }
@@ -383,23 +397,27 @@ enum IPAInstaller {
         }
     }
 
+    /// the user every installed app and its data belong to
+    private static let mobile: UInt32 = 501
+
     private static func ensureBundleParents(for relativePath: String, bundlePath: String, in builder: RootFilesystemBuilder) throws {
         let components = relativePath.split(separator: "/").dropLast().map(String.init)
         var path = bundlePath
         for component in components {
             path += "/" + component
-            try ensureDirectory(path, in: builder)
+            try ensureDirectory(path, in: builder, owner: mobile)
         }
     }
 
-    private static func ensureDirectory(_ path: String, in builder: RootFilesystemBuilder) throws {
+    /// a missing folder and its missing parents; the parents outside the user's folders stay root's
+    private static func ensureDirectory(_ path: String, in builder: RootFilesystemBuilder, owner: UInt32 = 0) throws {
         let resolved = try builder.resolvedPath(path)
         if builder.contains(resolved) {
             guard builder.isFolder(at: resolved) else { throw InstallError.unsupported("app directory conflicts with an existing file: \(resolved)") }
         } else {
             let parent = resolved.split(separator: "/").dropLast().joined(separator: "/")
-            if !parent.isEmpty { try ensureDirectory("/" + parent, in: builder) }
-            try builder.addFolder(resolved, owner: 0, group: 0, mode: 0o755)
+            if !parent.isEmpty { try ensureDirectory("/" + parent, in: builder, owner: ("/" + parent).hasPrefix(BrightonApps.userApplications) ? owner : 0) }
+            try builder.addFolder(resolved, owner: owner, group: owner, mode: 0o755)
         }
     }
 

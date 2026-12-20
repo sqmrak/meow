@@ -10,4 +10,6 @@ _Static_assert(offsetof(struct brighton_tlb, tags) == 56, "tlb layout");
 _Static_assert(offsetof(struct brighton_tlb, pages) == 80, "tlb layout");
 _Static_assert(offsetof(struct brighton_tlb, hosts) == 104, "tlb layout");
 _Static_assert(offsetof(struct brighton_tlb, refilled) == 128, "tlb layout");
-_Static_assert(sizeof(struct brighton_tlb) == 144, "tlb layout");
+_Static_assert(offsetof(struct brighton_tlb, all_tags) == 144, "tlb layout");
+_Static_assert(offsetof(struct brighton_tlb, faults) == 160, "tlb layout");
+_Static_assert(sizeof(struct brighton_tlb) == 184, "tlb layout");

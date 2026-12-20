@@ -26,8 +26,9 @@ void main() {
           ),
         ),
       );
-      expect(find.text('Ready to start'), findsNothing);
-      expect(find.text('Start iOS with the saved disk.'), findsNothing);
+      expect(find.text('Disk ready to start'), findsOneWidget);
+      expect(find.text('640 × 960 · armv7'), findsOneWidget);
+      expect(find.text('Disk has not been prepared'), findsNothing);
       expect(find.text('iOS setup'), findsNothing);
 
       File('${guest.path}/disk.hfs').deleteSync();
@@ -41,7 +42,8 @@ void main() {
         ),
       );
       expect(find.text('iOS setup'), findsOneWidget);
-      expect(find.text('Ready to start'), findsNothing);
+      expect(find.text('Disk ready to start'), findsNothing);
+      expect(find.text('Disk has not been prepared'), findsOneWidget);
     },
   );
 }

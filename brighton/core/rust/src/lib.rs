@@ -8,6 +8,8 @@ mod mmu;
 mod cpu;
 mod compiler;
 mod interpreter;
+#[cfg(target_arch = "x86_64")]
+mod x64;
 
 use core::ptr;
 
@@ -31,6 +33,11 @@ pub struct Tlb {
     pub hosts: [*mut *mut u8; 3],
     pub refilled: u64,
     pub declined: u64,
+    pub all_tags: *mut u32,
+    pub used_asids: *mut u64,
+    pub faults: [u32; 4],
+    pub invalidated: u32,
+    pub vectors: u32,
 }
 
 #[cfg(not(feature = "std"))]
@@ -121,6 +128,6 @@ mod tests {
     fn layout_matches_the_header() {
         let mut values = [0u32; 9];
         unsafe { brighton_tlb_layout(values.as_mut_ptr(), 9) };
-        assert_eq!(values, [144, 0, 24, 40, 48, 56, 80, 104, 128]);
+        assert_eq!(values, [184, 0, 24, 40, 48, 56, 80, 104, 128]);
     }
 }

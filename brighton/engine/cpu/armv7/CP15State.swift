@@ -36,6 +36,9 @@ struct CP15State {
     /// registers, which translated code reads directly (see `DBTEngine`)
     private(set) var threadIDs: (UInt32, UInt32, UInt32) = (0, 0, 0)
 
+    /// DFSR, IFSR, DFAR and IFAR, which translated code reads through the rust interpreter (see `DBTEngine`)
+    private(set) var faults: (UInt32, UInt32, UInt32, UInt32) = (0, 0, 0, 0)
+
     private var storage: [Key: UInt32] = [:]
 
     mutating func takeTranslated(ttbr0: UInt32, ttbcr: UInt32, contextID: UInt32,
@@ -64,6 +67,11 @@ struct CP15State {
             case (2, 1): ttbr1 = value; return
             case (2, 2): ttbcr = value; rememberUserSpace(); return
             case (3, 0): dacr = value; return
+            // kept in storage too, which `read` answers from
+            case (5, 0): faults.0 = value
+            case (5, 1): faults.1 = value
+            case (6, 0): faults.2 = value
+            case (6, 2): faults.3 = value
             default: break
             }
         }

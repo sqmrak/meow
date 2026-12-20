@@ -341,6 +341,36 @@ final class RustBlockTranslatorTests: XCTestCase {
         return group
     }
 
+    func testForwardedALUResultSurvivesRRXAndSkippedWrite() throws {
+        DBTEngine.rustBlockTranslation = true
+        let memory = FlatPhysicalMemory(length: 65536)
+        let cpu = ARMv7CPU(memory: memory)
+        cpu.reset()
+        cpu.linearMap = (virtualBase: 0, physicalBase: 0, length: 65536)
+        let dbt = try XCTUnwrap(DBTEngine(cpu: cpu))
+        cpu.dbt = dbt
+        let words: [UInt32] = [
+            0xE3A0_0003, // mov r0, #3
+            0xE080_1000, // add r1, r0, r0
+            0xE081_2060, // add r2, r1, r0, rrx
+            0x03A0_2000, // moveq r2, #0
+            0xE282_3001, // add r3, r2, #1
+            0xEAFF_FFFE,
+        ]
+        for (index, word) in words.enumerated() {
+            try memory.writeWord32(word, at: UInt32(index * 4))
+        }
+        for flags: UInt32 in [0, 0x2000_0000, 0x4000_0000] {
+            cpu.cpsr.rawValue = 0xD3 | flags
+            cpu.registers.pc = 0
+            _ = dbt.run(budget: 5)
+            XCTAssertEqual(cpu.registers[1], 6)
+            XCTAssertEqual(cpu.registers[3], flags == 0 ? 8 : flags == 0x2000_0000 ? 0x8000_0008 : 1)
+            XCTAssertEqual(cpu.cpsr.rawValue & 0xF000_0000, flags)
+        }
+        XCTAssertEqual(dbt.statistics.rustBlocksTranslated, 1)
+    }
+
     /// sequences of six random thumb instructions as one block: the reference steps to the end, the dbt runs the block.
     /// conditional exits in the middle of a rust block and flags carried from one instruction to the next are what one
     /// instruction at a time does not reach

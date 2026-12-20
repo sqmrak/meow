@@ -49,7 +49,12 @@ public struct BrightonDevice: Equatable {
     var framebufferRowBytes: UInt32 { UInt32(panelWidth * 4) }
     var framebufferSize: UInt32 { framebufferRowBytes * UInt32(panelHeight) }
 
-    public static let iPodTouch4 = BrightonDevice(identifier: "iPod4,1", soc: .a4, board: "N81AP", services: BrightonGuestServices(firmware: .ios6), panelWidth: 640, panelHeight: 960,
+    /// the iPod touch 4 panel is 640 x 960. `BRIGHTON_PANEL_HEIGHT=1136` gives it the 4-inch 640 x 1136 of the
+    /// iPhone 5 instead, the size iOS 6 lays out its taller screens for
+    static let iPodTouch4PanelHeight: Int = {
+        ProcessInfo.processInfo.environment["BRIGHTON_PANEL_HEIGHT"] == "1136" ? 1136 : 960
+    }()
+    public static let iPodTouch4 = BrightonDevice(identifier: "iPod4,1", soc: .a4, board: "N81AP", services: BrightonGuestServices(firmware: .ios6), panelWidth: 640, panelHeight: iPodTouch4PanelHeight,
                                            dotsPerInch: 326, displayScale: 2, networkUART: 2, startsIOP: true, hasNORFlash: false)
     public static let iPad1 = BrightonDevice(identifier: "iPad1,1", soc: .a4, board: "K48AP", services: BrightonGuestServices(firmware: .ios5), panelWidth: 768, panelHeight: 1024,
                                       dotsPerInch: 132, displayScale: 1, networkUART: 1, startsIOP: false, hasNORFlash: true)
