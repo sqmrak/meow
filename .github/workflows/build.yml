@@ -47,6 +47,25 @@ jobs:
           New-Item -ItemType Directory -Path "dist/$name" -Force | Out-Null
           Copy-Item target/release/meow.exe, LICENSE, README.md "dist/$name/"
           Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+      - name: Test CLI installer
+        shell: bash
+        run: |
+          export PREFIX="$(mktemp -d)"
+          if [[ $RUNNER_OS == macOS ]]; then
+            (cd dist && shasum -a 256 *.tar.gz > SHA256SUMS)
+          elif [[ $RUNNER_OS == Windows ]]; then
+            (cd dist && sha256sum *.zip > SHA256SUMS)
+          else
+            (cd dist && sha256sum *.tar.gz > SHA256SUMS)
+          fi
+          ./install.sh --from dist
+          "$PREFIX/bin/meow" --version
+          awk '{printf "%064d  %s\n", 0, $2}' dist/SHA256SUMS > dist/invalid
+          mv dist/invalid dist/SHA256SUMS
+          if ./install.sh --from dist; then
+            echo "installer accepted an invalid checksum" >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.platform }}
@@ -98,7 +117,11 @@ jobs:
           version=$(cli/meow --version)
           scripts/package-appimage.sh cli/meow cli "${version#meow }" "$ARCH"
           scripts/package-appimage.sh gui/target/release/meow gui "${version#meow }" "$ARCH" cli/meow
-          for image in dist/*.AppImage; do
+          (cd dist && sha256sum *.AppImage > SHA256SUMS)
+          export PREFIX="$(mktemp -d)"
+          ./install.sh --gui --from dist
+          APPIMAGE_EXTRACT_AND_RUN=1 "$PREFIX/bin/meow-gui" --version
+          for image in dist/meow-v*.AppImage; do
             APPIMAGE_EXTRACT_AND_RUN=1 "$image" --version
           done
       - uses: actions/upload-artifact@v6

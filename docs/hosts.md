@@ -42,7 +42,7 @@ the [gui](../gui/README.md#build) links musl dynamically to load the system grap
 
 ## android
 
-build in termux with `cargo build --locked --release`. meow uses unix paths on android.
+install in termux with `bash install.sh --source`. meow uses unix paths on android.
 
 - meow launches commands by argument vector. steps that call a shell need its path in the termux environment
 - the iOS toolchain has to exist in the build environment
@@ -59,3 +59,14 @@ build in termux with `cargo build --locked --release`. meow uses unix paths on a
 - the status line needs the console to accept escape sequences. meow turns that mode on, and falls back to plain lines when the console refuses
 - host tools that meow calls must be on PATH: `curl`, `tar`, `unzip`, `patch`, `git` (dependencies), `sh` for `sh_check`. Git for Windows brings most of them
 - `install` needs `ssh` and `scp`, and `sshpass` for `--password-env`, which has no windows build. use a key
+
+## packaging
+
+run from the repository root after building the CLI and editor.
+
+```bash
+scripts/package-release.sh target/release/meow linux-x86_64 v3.0.0-stable
+export APPIMAGETOOL=/path/to/appimagetool
+scripts/package-appimage.sh target/release/meow cli v3.0.0-stable x86_64
+scripts/package-appimage.sh gui/target/release/meow gui v3.0.0-stable x86_64 target/release/meow
+```

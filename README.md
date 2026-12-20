@@ -9,6 +9,61 @@ architecture, tracks header and linker inputs, and writes deb and ipa packages. 
 [desktop editor](gui/README.md) uses the same planner and can run an ios 6.1.6 guest through
 [brighton](docs/brighton.md).
 
+## install
+
+### linux, macos and windows
+
+use bash on linux or macos (x86_64 or arm64), or Git Bash on windows (x86_64).
+install [GitHub CLI](https://cli.github.com/) and run `gh auth login` once.
+the installer needs curl, tar or unzip, and sha256sum or shasum.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sqmrak/meow/main/install.sh -o install.sh &&
+  bash install.sh --ci
+export PATH="$HOME/.local/bin:$PATH"
+meow about
+```
+
+`--ci` downloads the last successful [build on main](https://github.com/sqmrak/meow/actions/workflows/build.yml)
+and checks the package against `SHA256SUMS` from the same run. rerun the installer to update.
+add `$HOME/.local/bin` to your shell profile for new sessions. set `PREFIX` to install
+in another directory, for example `PREFIX="$HOME/tools" bash install.sh --ci`.
+
+### linux editor
+
+use the same script to install the editor AppImage. it includes the CLI for packaging
+and verification. [brighton](docs/brighton.md) needs its own runtime or checkout.
+
+```bash
+bash install.sh --gui --ci
+meow-gui
+```
+
+if FUSE is unavailable, run `APPIMAGE_EXTRACT_AND_RUN=1 meow-gui`.
+see [gui](gui/README.md) for desktop shortcuts and source builds.
+
+### from source and termux
+
+use git, stable rust and a host linker. keep the theos assembler out of PATH.
+in termux, run `pkg install git rust clang` first. this path needs no GitHub login.
+
+```bash
+git clone https://github.com/sqmrak/meow.git
+cd meow
+bash install.sh --source
+"${PREFIX:-$HOME/.local}/bin/meow" --version
+```
+
+to update a clean checkout, run `git pull --ff-only && bash install.sh --source`.
+
+### releases and offline installs
+
+- once a release is published, use `bash install.sh latest` or pass its tag in place of `latest`. `meow update --check` checks published releases.
+- for offline installation, put the package and its trusted `SHA256SUMS` in one directory and run `bash install.sh --from ./packages`. add `--gui` before `--from` for the linux editor.
+
+see [hosts](docs/hosts.md) for cross builds, packaging and platform differences.
+the ios toolchain and sdks are separate. run `meow doctor` in your project to check them.
+
 ## slices
 
 - armv6: ios 2.0 to 4.2.1, needs an sdk up to 5.1
@@ -19,42 +74,6 @@ architecture, tracks header and linker inputs, and writes deb and ipa packages. 
 a slice defines a compiler and flags in `meow.toml`. each target selects its slices.
 run `meow ios` to list releases by architecture. meow rejects a slice whose `min_ios`
 is above its last ios release.
-
-## hosts
-
-- linux
-- macos
-- android (termux)
-- windows
-
-see [docs/hosts.md](docs/hosts.md) for build commands and platform differences.
-
-## build
-
-```bash
-git clone https://github.com/sqmrak/meow
-cd meow
-cargo build --locked --release
-cargo test --locked
-./target/release/meow --version
-```
-
-the graphical shell is a separate crate in [gui/](gui/README.md). it links the meow library and has its own lockfile.
-
-build with a plain PATH. the theos toolchain shadows the host assembler and breaks cargo linking.
-
-## packages
-
-[builds](https://github.com/sqmrak/meow/actions/workflows/build.yml) include the CLI for linux and macos (x86_64 and aarch64), windows (x86_64), linux AppImages for the CLI and editor, and `SHA256SUMS`. the editor image includes the CLI for package and verification steps. brighton needs a separate runtime or checkout.
-
-for a published release with these archives, run `./install.sh` on linux or macos. it checks the archive before installing to `$HOME/.local/bin/meow`. set `PREFIX` to choose another prefix. see [commands](docs/commands.md) for updates.
-
-```bash
-scripts/package-release.sh target/release/meow linux-x86_64 v3.0.0-stable
-export APPIMAGETOOL=/path/to/appimagetool
-scripts/package-appimage.sh target/release/meow cli v3.0.0-stable x86_64
-scripts/package-appimage.sh gui/target/release/meow gui v3.0.0-stable x86_64 target/release/meow
-```
 
 ## use
 
