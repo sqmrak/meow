@@ -19,6 +19,27 @@ pub struct Issue {
     pub step: String,
 }
 
+impl Issue {
+    pub fn hint(&self) -> Option<&'static str> {
+        let message = self.message.to_ascii_lowercase();
+        let hints: &[(&[&str], &str)] = &[
+            (&["undefined symbol", "undefined reference", "unresolved external"],
+             "Check that the target links the library or framework defining this symbol."),
+            (&["duplicate symbol", "multiple definition"],
+             "Check for duplicate source files or a library linked twice."),
+            (&["framework not found", "library not found"],
+             "Check the SDK and the -F and -L search paths in ldflags."),
+            (&["file not found", "no such file or directory"],
+             "Check the project path and header search paths in cflags."),
+            (&["incompatible architecture", "wrong architecture"],
+             "Compare the library slices with the target architectures using lipo -info."),
+        ];
+        hints.iter().find_map(|(patterns, hint)| {
+            patterns.iter().any(|pattern| message.contains(pattern)).then_some(*hint)
+        })
+    }
+}
+
 const KINDS: [(&str, Severity); 4] = [
     (": fatal error: ", Severity::Error),
     (": error: ", Severity::Error),
@@ -107,6 +128,8 @@ mod tests {
         let kinds: Vec<_> = got.iter().map(|i| (i.severity, i.line, i.column)).collect();
         assert_eq!(kinds, [(Severity::Error, 3, 1), (Severity::Note, 9, 2), (Severity::Error, 7, 0)]);
         assert_eq!(got[0].file.as_deref(), Some(Path::new("/a/b.c")));
+        assert!(got[0].hint().unwrap().contains("cflags"));
+        assert_eq!(got[1].hint(), None);
     }
 
     #[test]

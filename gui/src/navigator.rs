@@ -400,7 +400,12 @@ impl App {
                         *act = Some(Act::Open(f.clone(), (issue.line > 0).then_some(issue.line)));
                     }
                 }
-                r.on_hover_text(&issue.message);
+                r.on_hover_ui(|ui| {
+                    ui.label(&issue.message);
+                    if let Some(hint) = issue.hint() {
+                        ui.label(hint);
+                    }
+                });
             }
         }
     }

@@ -8,6 +8,7 @@ mod console;
 mod diag;
 mod editor;
 mod gitstatus;
+mod graph;
 mod envvars;
 mod file_dialog;
 mod highlight;

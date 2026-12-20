@@ -226,6 +226,9 @@ impl App {
                         };
                         badge(ui, text, color);
                         ui.label(RichText::new(format!("line {}: {}", i.line, i.message)).size(12.0));
+                        if let Some(hint) = i.hint() {
+                            ui.label(RichText::new(hint).size(11.0).color(p.dim));
+                        }
                     });
                 }
             });

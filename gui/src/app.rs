@@ -234,6 +234,7 @@ pub struct App {
     pub recording: Option<Action>,
     pub key_message: Option<String>,
     pub show_settings: bool,
+    pub graph: crate::graph::Graph,
     pub show_about: bool,
     pub settings_tab: usize,
     pub settings_query: String,
@@ -288,6 +289,7 @@ impl App {
             recording: None,
             key_message: None,
             show_settings: false,
+            graph: Default::default(),
             show_about: false,
             settings_tab: 0,
             settings_query: String::new(),
@@ -982,6 +984,9 @@ impl App {
 
     pub fn run_action(&mut self, action: Action, ctx: &egui::Context) {
         match action {
+            Action::DependencyGraph => {
+                self.graph = crate::graph::Graph { open: !self.graph.open, ..Default::default() };
+            }
             Action::Build => self.start_build(ctx),
             Action::Stop => self.stop_build(),
             Action::Save => self.save_doc(ctx, self.work.active),
@@ -1130,6 +1135,7 @@ impl eframe::App for App {
         self.open_file_dialog(&ctx);
         self.settings_dialog(&ctx);
         self.about_dialog(&ctx);
+        self.dependency_graph(&ctx);
         self.drive_shot(&ctx);
     }
 }

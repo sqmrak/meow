@@ -14,6 +14,7 @@ pub enum Action {
     ToggleInspector,
     ToggleLog,
     ToggleTerminal,
+    DependencyGraph,
     OpenSettings,
     OpenProject,
     OpenFiles,
@@ -21,7 +22,7 @@ pub enum Action {
     TogglePreview,
 }
 
-pub const ACTIONS: [Action; 14] = [
+pub const ACTIONS: [Action; 15] = [
     Action::Build,
     Action::Stop,
     Action::Save,
@@ -31,6 +32,7 @@ pub const ACTIONS: [Action; 14] = [
     Action::ToggleInspector,
     Action::ToggleLog,
     Action::ToggleTerminal,
+    Action::DependencyGraph,
     Action::OpenSettings,
     Action::OpenProject,
     Action::OpenFiles,
@@ -63,6 +65,7 @@ impl Action {
             Action::ToggleInspector => "toggle_inspector",
             Action::ToggleLog => "toggle_log",
             Action::ToggleTerminal => "toggle_terminal",
+            Action::DependencyGraph => "dependency_graph",
             Action::OpenSettings => "open_settings",
             Action::OpenProject => "open_project",
             Action::OpenFiles => "open_files",
@@ -82,6 +85,7 @@ impl Action {
             Action::ToggleInspector => "Show or hide the inspector",
             Action::ToggleLog => "Show or hide the bottom panel",
             Action::ToggleTerminal => "Show or hide the terminal",
+            Action::DependencyGraph => "Show the dependency graph",
             Action::OpenSettings => "Open the settings",
             Action::OpenProject => "Open a project",
             Action::OpenFiles => "Open files",
@@ -101,6 +105,7 @@ impl Action {
             Action::ToggleInspector => bind(true, false, true, Key::Num0),
             Action::ToggleLog => bind(true, true, false, Key::Y),
             Action::ToggleTerminal => bind(true, false, false, Key::Backtick),
+            Action::DependencyGraph => bind(true, true, false, Key::G),
             Action::OpenSettings => bind(true, false, false, Key::Comma),
             Action::OpenProject => bind(true, false, false, Key::O),
             Action::OpenFiles => bind(true, true, false, Key::O),

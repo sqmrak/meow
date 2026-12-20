@@ -38,13 +38,15 @@ and terminals. build and clean are available for projects with a manifest. **Ope
 - editor with highlighting for toml, c family, swift, rust, go and shell, saves with the mode of the old file. the active tab stays visible and the tab list shows paths relative to the project
 - inspector with the slices a target builds and the ios releases they run on
 
-default shortcuts: `ctrl+b` build, `ctrl+.` stop, `ctrl+s` save, `ctrl+w` close tab, `ctrl+0` navigator, `ctrl+alt+0` inspector, `ctrl+shift+y` bottom panel, `ctrl+shift+k` clean, `ctrl+,` settings, ``ctrl+` `` terminal. the command key on macos. they can be changed in the settings.
+default shortcuts: `ctrl+b` build, `ctrl+shift+g` dependency graph, `ctrl+.` stop, `ctrl+s` save, `ctrl+w` close tab, `ctrl+0` navigator, `ctrl+alt+0` inspector, `ctrl+shift+y` bottom panel, `ctrl+shift+k` clean, `ctrl+,` settings, ``ctrl+` `` terminal. the command key on macos. they can be changed in the settings.
 
 ## brighton
 
 see [brighton](../docs/brighton.md) for guest setup, package installation and desktop builds.
 
 ## terminal
+
+in the dependency graph, drag to pan, scroll to zoom and click a step to see its prerequisites. hover over a diagnostic in the navigator for hints about missing files, linker errors and architecture mismatches.
 
 the bottom panel holds the build log and any number of terminals, each a real shell (`$SHELL`, `cmd.exe` on windows) on a pty, started in the project folder. `ctrl+\`` shows or hides it, the plus button opens another one. programs that draw their own screen, such as editors and coding agents, work: the emulator handles colors, the alternate screen, application cursor keys and bracketed paste. drag to select, `ctrl+shift+c` copies, `ctrl+v` pastes, the wheel scrolls 5000 lines of history. while a terminal has the keyboard the shortcuts of the window are off, so `ctrl+c` and `ctrl+w` reach the program. drag the top edge of the panel to resize it. a shell that exits leaves a bar with a restart button.
 
