@@ -765,7 +765,7 @@ impl<'a> Scope<'a> {
             return Some(v);
         }
         if name == "MEOW" {
-            return std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
+            return crate::self_exe().ok().map(|p| p.to_string_lossy().into_owned());
         }
         if name == "MEOW_TOOLS" {
             return crate::toolchain::tools_root().map(|p| p.to_string_lossy().into_owned());

@@ -512,7 +512,7 @@ impl<'a> Builder<'a> {
         let v = &cfg.verify[name];
         let scope = Scope::new(vec![&cfg.vars]).with_root(self.root);
         let file = scope.expand(&v.file)?;
-        let exe = std::env::current_exe().map_err(|e| Error(format!("cannot find the meow binary: {}", e)))?;
+        let exe = crate::self_exe().map_err(|e| Error(format!("cannot find the meow binary: {}", e)))?;
         let mut argv = vec![exe.to_string_lossy().into_owned(), "verify-macho".to_string(), file.clone()];
         if !v.slices.is_empty() {
             argv.extend(["--slices".to_string(), v.slices.join(",")]);
@@ -616,7 +616,7 @@ impl<'a> Builder<'a> {
                 (false, false) => format!("{}/{}", prefix, to),
             })
         };
-        let exe = std::env::current_exe().map_err(|e| Error(format!("cannot find the meow binary: {}", e)))?;
+        let exe = crate::self_exe().map_err(|e| Error(format!("cannot find the meow binary: {}", e)))?;
         let mut argv = vec![
             exe.to_string_lossy().into_owned(),
             "pack".to_string(),
@@ -731,7 +731,7 @@ fn finishing(scope: &Scope, out: &str, strip: bool, sign: bool, entitlements: Op
             None => None,
         };
         cmds.push(vec![ldid.clone(), format!("-S{}", ents.as_deref().unwrap_or("")), out.to_string()]);
-        let exe = std::env::current_exe().map_err(|e| Error(format!("cannot find the meow binary: {}", e)))?;
+        let exe = crate::self_exe().map_err(|e| Error(format!("cannot find the meow binary: {}", e)))?;
         let mut check = vec![exe.to_string_lossy().into_owned(), "verify-sign".to_string(), out.to_string(), "--ldid".to_string(), ldid];
         if let Some(e) = ents {
             check.extend(["--entitlements".to_string(), e]);

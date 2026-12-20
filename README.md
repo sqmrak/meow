@@ -43,6 +43,19 @@ the graphical shell is a separate crate in [gui/](gui/README.md). it links the m
 
 build with a plain PATH. the theos toolchain shadows the host assembler and breaks cargo linking.
 
+## packages
+
+[builds](https://github.com/sqmrak/meow/actions/workflows/build.yml) include the CLI for linux and macos (x86_64 and aarch64), windows (x86_64), linux AppImages for the CLI and editor, and `SHA256SUMS`. the editor image includes the CLI for package and verification steps. brighton needs a separate runtime or checkout.
+
+for a published release with these archives, run `./install.sh` on linux or macos. it checks the archive before installing to `$HOME/.local/bin/meow`. set `PREFIX` to choose another prefix. see [commands](docs/commands.md) for updates.
+
+```bash
+scripts/package-release.sh target/release/meow linux-x86_64 v3.0.0-stable
+export APPIMAGETOOL=/path/to/appimagetool
+scripts/package-appimage.sh target/release/meow cli v3.0.0-stable x86_64
+scripts/package-appimage.sh gui/target/release/meow gui v3.0.0-stable x86_64 target/release/meow
+```
+
 ## use
 
 ```bash

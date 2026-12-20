@@ -1,0 +1,139 @@
+name: build
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    name: CLI ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { host: ubuntu-24.04, platform: linux-x86_64 }
+          - { host: ubuntu-24.04-arm, platform: linux-aarch64 }
+          - { host: macos-15-intel, platform: macos-x86_64 }
+          - { host: macos-15, platform: macos-aarch64 }
+          - { host: windows-2022, platform: windows-x86_64 }
+    runs-on: ${{ matrix.host }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: cargo test --locked
+      - run: cargo build --locked --release
+      - name: Check version
+        shell: bash
+        run: |
+          version=$(./target/release/meow --version)
+          tag=${version#meow }
+          if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "$tag" ]]; then
+            echo "release tag must match $tag" >&2
+            exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      - if: runner.os != 'Windows'
+        run: scripts/package-release.sh target/release/meow ${{ matrix.platform }} "$TAG"
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "meow-$env:TAG-windows-x86_64"
+          New-Item -ItemType Directory -Path "dist/$name" -Force | Out-Null
+          Copy-Item target/release/meow.exe, LICENSE, README.md "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.platform }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  desktop:
+    name: AppImage ${{ matrix.arch }}
+    runs-on: ${{ matrix.host }}
+    needs: cli
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: ubuntu-24.04
+            arch: x86_64
+            runtime: 2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
+            sha: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+          - host: ubuntu-24.04-arm
+            arch: aarch64
+            runtime: 00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444
+            sha: f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/download-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: cli
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev libfontconfig1-dev libfreetype-dev pkg-config
+          tar -xzf cli/*.tar.gz -C cli --strip-components=1
+      - run: cargo test --locked --manifest-path gui/Cargo.toml
+      - run: cargo build --locked --release --manifest-path gui/Cargo.toml
+      - name: Package and run both images
+        env:
+          ARCH: ${{ matrix.arch }}
+          APPIMAGETOOL: ${{ github.workspace }}/appimagetool
+        run: |
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-$ARCH.AppImage" -o appimagetool
+          echo "${{ matrix.sha }}  appimagetool" | sha256sum -c -
+          chmod +x appimagetool
+          curl -fsSL "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$ARCH" -o runtime
+          echo "${{ matrix.runtime }}  runtime" | sha256sum -c -
+          export APPIMAGE_RUNTIME="$PWD/runtime"
+          version=$(cli/meow --version)
+          scripts/package-appimage.sh cli/meow cli "${version#meow }" "$ARCH"
+          scripts/package-appimage.sh gui/target/release/meow gui "${version#meow }" "$ARCH" cli/meow
+          for image in dist/*.AppImage; do
+            APPIMAGE_EXTRACT_AND_RUN=1 "$image" --version
+          done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: appimage-${{ matrix.arch }}
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  checksums:
+    runs-on: ubuntu-24.04
+    needs: [cli, desktop]
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - run: cd dist && sha256sum *.tar.gz *.zip *.AppImage > SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: checksums
+          path: dist/SHA256SUMS
+
+  release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: checksums
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

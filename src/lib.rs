@@ -1,6 +1,17 @@
 // the version of the meow package, the window shows the same one
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+pub fn self_exe() -> std::io::Result<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("MEOW_SELF") {
+        let path = std::path::PathBuf::from(path);
+        if !path.is_absolute() || !path.is_file() {
+            return Err(std::io::Error::other("MEOW_SELF must name an absolute file path"));
+        }
+        return Ok(path);
+    }
+    std::env::current_exe()
+}
+
 pub mod build;
 pub mod logos;
 pub mod media;

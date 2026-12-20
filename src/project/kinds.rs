@@ -115,7 +115,7 @@ pub fn plist_string(text: &str, key: &str) -> Option<String> {
 }
 
 fn exe_path() -> Result<String> {
-    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).map_err(|e| Error(format!("cannot find the meow binary: {}", e)))
+    crate::self_exe().map(|p| p.to_string_lossy().into_owned()).map_err(|e| Error(format!("cannot find the meow binary: {}", e)))
 }
 
 fn taken(cfg: &Config, n: &str) -> bool {
