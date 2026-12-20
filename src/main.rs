@@ -6,6 +6,8 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: meow [-C dir] [-f file] [-V] <command> [args]
 
 commands:
+  about                                        print version, license and source
+  update [--check] [--version V] [--force] [--to FILE]   update the CLI from a verified release
   build [name]... [-j N] [-v] [--no-cache] [--slice S]...   build targets, fat outputs, steps or packages,
                                                no name builds `default` from the config
   plan  [name]... [--slice S]...               print the commands and what is stale
@@ -124,6 +126,13 @@ fn run_init(dir: &Path, file: &str) -> Result<()> {
 fn run_tool_command(args: &[String]) -> Option<Result<()>> {
     let rest = &args[1..];
     match args.first().map(String::as_str)? {
+        "about" if rest.is_empty() => {
+            println!("meow v{}\nhttps://github.com/sqmrak/meow\nGPL-3.0 with the meow attribution term", meow::VERSION);
+            Some(Ok(()))
+        }
+        "about" => Some(err("usage: meow about")),
+        "update" => Some(meow::tools::update::parse_args(rest)
+            .and_then(|spec| meow::tools::update::run(&spec)).map_err(Error)),
         "doctor" => {
             let color = std::io::IsTerminal::is_terminal(&std::io::stdout()) && std::env::var_os("NO_COLOR").is_none();
             Some(toolchain::doctor(color).map_err(Error))

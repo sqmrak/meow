@@ -4,7 +4,9 @@
 meow [-C dir] [-f file] [-V] <command> [args]
 ```
 
-`-V` or `--version` prints the version.
+`-V` or `--version` prints the version. `meow about` also prints the source url and license.
+
+`meow update --check` compares the installed CLI with the latest published release. `meow update` checks the archive against the release's `SHA256SUMS` before replacing the CLI. it needs curl and tar. on windows, close the program and replace `meow.exe` with the downloaded `meow-new.exe`. use `--version vX.Y.Z-stable` to select a release, `--force` to allow a reinstall or downgrade and `--to FILE` to choose another output. for an AppImage, download the new image instead.
 
 ## build
 
