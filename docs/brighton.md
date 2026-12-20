@@ -13,6 +13,8 @@ open **Brighton** from the welcome screen or toolbar. from a shell, start it wit
 
 click **Install iOS 6 with Cydia** to prepare and boot the guest. the guest creates its own keychain on first boot. brighton uses a matching local ipsw when present. otherwise it downloads the ipsw from apple and checks it before preparing the disk. **Stop** flushes the disk. the next start reuses it.
 
+choose **Device only** to hide the toolbar and terminal in the Brighton pane. press Escape or right-click inside the pane to bring them back.
+
 the ssh terminal connects when the guest is ready. it uses the default brighton login on a new disk. use **Reconnect** for an interactive login if the password changed. logs are in the storage directory as `brighton.log` and `brighton-install.log`.
 
 on windows, keep `curl.exe` and the openssh client on PATH. the bundle supplies python for guest preparation.

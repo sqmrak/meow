@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -74,12 +74,13 @@ enum PackageEvent {
 #[derive(Default)]
 pub struct Brighton {
     pub open: bool,
+    device_only: bool,
     status: Option<&'static str>,
     error: Option<String>,
     events: Option<mpsc::Receiver<Event>>,
     worker: Option<JoinHandle<()>>,
     frame: Arc<Mutex<Option<Arc<Vec<u8>>>>>,
-    shown_frame: Option<Arc<Vec<u8>>>,
+    shown_frame: Option<Weak<Vec<u8>>>,
     texture: Option<egui::TextureHandle>,
     input: Option<ChildStdin>,
     ssh: Option<(u16, PathBuf)>,
@@ -204,10 +205,10 @@ impl Brighton {
         self.advance_packages(ctx, &settings.brighton);
         let newest = self.frame.lock().ok().and_then(|frame| frame.clone());
         if let Some(bytes) = newest.filter(|bytes| {
-            !self.shown_frame.as_ref().is_some_and(|shown| Arc::ptr_eq(bytes, shown))
+            !self.shown_frame.as_ref().is_some_and(|shown| std::ptr::eq(Arc::as_ptr(bytes), shown.as_ptr()))
         }) {
-            let image = egui::ColorImage::from_rgba_unmultiplied([WIDTH, HEIGHT], &bytes);
-            self.shown_frame = Some(bytes);
+            let image = egui::ColorImage::from_rgba_premultiplied([WIDTH, HEIGHT], &bytes);
+            self.shown_frame = Some(Arc::downgrade(&bytes));
             if let Some(texture) = &mut self.texture {
                 texture.set(image, crate::theme::IMAGE_FILTER);
             } else {
@@ -359,6 +360,7 @@ impl Brighton {
 
     pub fn hide(&mut self) {
         self.release_controls();
+        self.device_only = false;
         self.open = false;
     }
 
@@ -380,6 +382,18 @@ impl Brighton {
         let ctx = ui.ctx().clone();
         self.pump(&ctx, settings);
         let p = Palette::of(ui);
+        if self.device_only {
+            let exit = ui.input(|input| {
+                input.key_pressed(egui::Key::Escape)
+                    || (input.pointer.secondary_clicked() && input.pointer.interact_pos().is_some_and(|point| ui.max_rect().contains(point)))
+            });
+            if !exit && self.input.is_some() && self.error.is_none() {
+                self.show_device(ui, &p, 100);
+                return;
+            }
+            self.release_controls();
+            self.device_only = false;
+        }
         egui::Panel::top("brighton-toolbar")
             .exact_size(67.0)
             .frame(
@@ -427,6 +441,12 @@ impl Brighton {
                             self.start(&ctx, &settings.brighton, None);
                         }
                     } else if self.input.is_some() {
+                        if self.texture.is_some() && ui.button(tr("Device only"))
+                            .on_hover_text(tr("Press Esc or right-click to return")).clicked()
+                        {
+                            self.release_controls();
+                            self.device_only = true;
+                        }
                         if ui.add_enabled(self.package_name.is_none() && self.packages.is_empty(), egui::Button::new(tr("Stop"))).clicked() {
                             self.release_controls();
                             self.input = None;
@@ -531,6 +551,10 @@ impl Brighton {
                     });
                 }
             });
+        self.show_device(ui, &p, settings.brighton.device_scale);
+    }
+
+    fn show_device(&mut self, ui: &mut Ui, p: &Palette, scale: u8) {
         egui::CentralPanel::default()
             .frame(Frame::new().fill(p.window))
             .show(ui, |ui| {
@@ -538,8 +562,8 @@ impl Brighton {
                     ui.colored_label(p.error, error);
                 }
                 let (viewport, _) = ui.allocate_exact_size(ui.available_size().max(egui::Vec2::ZERO), Sense::hover());
-                if let Some(body) = brighton_device::fit(viewport, settings.brighton.device_scale) {
-                    self.device(ui, body, &p);
+                if let Some(body) = brighton_device::fit(viewport, scale) {
+                    self.device(ui, body, p);
                 } else {
                     self.release_controls();
                 }
@@ -594,6 +618,12 @@ impl Brighton {
             ui.painter().rect_filled(display, 0.0, Color32::BLACK);
         }
     }
+}
+
+fn frame_buffer(previous: Option<Arc<Vec<u8>>>) -> Vec<u8> {
+    // a screenshot or texture upload can still own the previous pixels
+    previous.and_then(|pixels| Arc::try_unwrap(pixels).ok())
+        .unwrap_or_else(|| vec![0; FRAME_BYTES])
 }
 
 fn guest_pixel(display: egui::Rect, point: egui::Pos2) -> [u16; 2] {
@@ -992,8 +1022,8 @@ fn run(
                     ctx.request_repaint();
                 });
                 let result = (|| {
+                    let mut bytes = vec![0; FRAME_BYTES];
                     loop {
-                        let mut bytes = vec![0; FRAME_BYTES];
                         if output.read(&mut bytes[..1])? == 0 {
                             break;
                         }
@@ -1001,9 +1031,10 @@ fn run(
                         for rgba in bytes.chunks_exact_mut(4) {
                             rgba[3] = 255;
                         }
-                        if let Ok(mut newest) = frame.lock() {
-                            *newest = Some(Arc::new(bytes));
-                        }
+                        let previous = frame.lock()
+                            .map_err(|_| std::io::Error::other("Brighton frame lock poisoned"))?
+                            .replace(Arc::new(bytes));
+                        bytes = frame_buffer(previous);
                         ctx.request_repaint();
                     }
                     Ok::<_, std::io::Error>(())
@@ -1051,6 +1082,19 @@ fn ssh_answering(address: &SocketAddr, timeout: Duration) -> bool {
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reuses_frames_only_after_readers_finish() {
+        let pixels = Arc::new(vec![7; FRAME_BYTES]);
+        let shown = Arc::downgrade(&pixels);
+        let mut next = frame_buffer(Some(pixels.clone()));
+        next[0] = 9;
+        assert_eq!(pixels[0], 7);
+        let address = pixels.as_ptr();
+        let reused = frame_buffer(Some(pixels));
+        assert_eq!(reused.as_ptr(), address);
+        assert!(shown.upgrade().is_none());
+    }
 
     #[test]
     fn finds_brighton_beside_the_executable_with_clean_or_stale_settings() {
