@@ -791,6 +791,39 @@ mod tests {
     }
 
     #[test]
+    fn synchronized_sources_use_device_paths_and_target_exceptions() {
+        let project = XCODE
+            .replace("files = (BUILD_MAIN)", "files = ()")
+            .replace("SDKROOT = iphoneos;", r#"SDKROOT = iphoneos16.4;
+                LIBRARY_SEARCH_PATHS = ("$(PROJECT_DIR)/.build/core/$(PLATFORM_NAME)");"#)
+            .replace("name = Greeting;", "name = Greeting; fileSystemSynchronizedGroups = (SYNC);")
+            .replace("MAIN = { isa = PBXFileReference;", r#"
+                SYNC = { isa = PBXFileSystemSynchronizedRootGroup; path = App; exceptions = (SKIP, OTHER); };
+                SKIP = { isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+                    target = APP; membershipExceptions = (Skip.swift, Private); };
+                OTHER = { isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+                    target = TESTS; membershipExceptions = (Views/Main.swift); };
+                MAIN = { isa = PBXFileReference;"#);
+        let d = xcode_fixture("sync", &project);
+        for file in ["Views/Main.swift", "Private/Secret.swift", "Skip.swift", "Assets.xcassets/icon.png",
+                     "Config.json", "Bridge.h", ".hidden/Test.swift"] {
+            let path = d.join("App").join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let spec = parse_args(&[d.display().to_string(), "--write".into()]).unwrap();
+        run(&spec).unwrap();
+        let text = std::fs::read_to_string(d.join("meow.toml")).unwrap();
+        assert!(text.contains("-L./.build/core/iphoneos"));
+        assert!(text.contains("App/Views/Main.swift"));
+        assert!(text.contains("App/Config.json"));
+        for name in ["Secret.swift", "Skip.swift", "Test.swift", "icon.png", "Bridge.h"] {
+            assert!(!text.contains(name));
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn xcode_rejects_an_unresolved_plist_build_variable() {
         let d = xcode_fixture("xcode-bad-plist", XCODE);
         std::fs::write(d.join("App Sources/Info.plist"), XCODE_PLIST.replace("EXECUTABLE_NAME", "UNKNOWN")).unwrap();

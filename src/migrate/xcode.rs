@@ -102,6 +102,13 @@ fn words(text: &str) -> Result<Vec<String>, String> {
     Ok(args)
 }
 
+fn is_source(path: &Path) -> bool {
+    matches!(
+        path.extension().and_then(|ext| ext.to_str()),
+        Some("c" | "m" | "mm" | "cc" | "cpp" | "cxx" | "C" | "s" | "S" | "swift")
+    )
+}
+
 struct Project<'a> {
     root: &'a Path,
     objects: BTreeMap<&'a str, &'a Value>,
@@ -198,6 +205,53 @@ impl<'a> Project<'a> {
         self.local_path(&self.path(id, 0)?)
     }
 
+    fn synchronized_files(&mut self, group: &str, target: &str) -> Result<BTreeSet<String>, String> {
+        let node = self.object(group)?;
+        if required(node, "isa")? != "PBXFileSystemSynchronizedRootGroup" {
+            return Err(format!("invalid synchronized group {}", group));
+        }
+        let base = PathBuf::from(self.file_path(group)?);
+        let mut excluded = BTreeSet::new();
+        for id in refs(node, "exceptions")? {
+            let exception = self.object(id)?;
+            if string(exception, "target") == Some(target) {
+                for name in refs(exception, "membershipExceptions")? {
+                    excluded.insert(base.join(name));
+                }
+            }
+        }
+        let mut found = BTreeSet::new();
+        let mut pending = vec![base];
+        while let Some(dir) = pending.pop() {
+            let entries = fs::read_dir(self.root.join(&dir))
+                .map_err(|e| format!("{}: {}", dir.display(), e))?;
+            for entry in entries {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let path = dir.join(entry.file_name());
+                if entry.file_name().to_string_lossy().starts_with('.') || excluded.contains(&path) {
+                    continue;
+                }
+                let kind = entry.file_type().map_err(|e| format!("{}: {}", path.display(), e))?;
+                if kind.is_symlink() {
+                    self.note(format!("linked path {} needs review", path.display()));
+                    continue;
+                }
+                let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+                if kind.is_dir() {
+                    match ext {
+                        "xcassets" | "xcdatamodeld" | "bundle" | "framework" | "xcodeproj" => {
+                            self.note(format!("{} needs manual packaging or compilation", path.display()));
+                        }
+                        _ => pending.push(path),
+                    }
+                } else if kind.is_file() {
+                    found.insert(self.local_path(&path)?);
+                }
+            }
+        }
+        Ok(found)
+    }
+
     fn resource(
         &mut self,
         id: &str,
@@ -213,6 +267,19 @@ impl<'a> Project<'a> {
             return Ok(());
         }
         let path = self.file_path(id)?;
+        let folder = string(node, "lastKnownFileType").or_else(|| string(node, "explicitFileType"))
+            == Some("folder");
+        self.resource_path(path, localized, folder, files, trees)
+    }
+
+    fn resource_path(
+        &mut self,
+        path: String,
+        localized: bool,
+        folder: bool,
+        files: &mut Vec<(String, String)>,
+        trees: &mut Vec<(String, String)>,
+    ) -> Result<(), String> {
         let input = Path::new(&path);
         let name = input
             .file_name()
@@ -241,9 +308,7 @@ impl<'a> Project<'a> {
             name.to_string()
         };
         if self.root.join(input).is_dir() {
-            if string(node, "lastKnownFileType").or_else(|| string(node, "explicitFileType"))
-                != Some("folder")
-            {
+            if !folder {
                 self.note(format!(
                     "{} has an unsupported resource directory type",
                     path
@@ -473,11 +538,11 @@ fn convert_project(
             continue;
         }
         if string(target, "productType") == Some(APP) {
-            targets.push((name, target));
+            targets.push((id, name, target));
         }
     }
-    let (target_name, target) = match targets.as_slice() {
-        [(name, target)] => (*name, *target),
+    let (target_id, target_name, target) = match targets.as_slice() {
+        [(id, name, target)] => (*id, *name, *target),
         [] => {
             return Err(match &spec.target {
                 Some(name) => format!("no iOS app target named {:?}", name),
@@ -489,7 +554,7 @@ fn convert_project(
                 "select an iOS app with --target: {}",
                 targets
                     .iter()
-                    .map(|(name, _)| *name)
+                    .map(|(_, name, _)| *name)
                     .collect::<Vec<_>>()
                     .join(", ")
             ))
@@ -506,6 +571,7 @@ fn convert_project(
         ("SRCROOT", "."),
         ("SOURCE_ROOT", "."),
         ("PROJECT_DIR", "."),
+        ("PLATFORM_NAME", "iphoneos"),
     ] {
         settings.insert(key.to_string(), value.to_string());
     }
@@ -688,7 +754,6 @@ fn convert_project(
     for key in [
         "dependencies",
         "packageProductDependencies",
-        "fileSystemSynchronizedGroups",
         "buildRules",
     ] {
         if !refs(target, key)?.is_empty() {
@@ -725,14 +790,7 @@ fn convert_project(
                     if !root.join(source).is_file() {
                         return Err(format!("{} is not a source file", path));
                     }
-                    if path.contains(['*', '?', '['])
-                        || !matches!(
-                            source.extension().and_then(|ext| ext.to_str()),
-                            Some(
-                                "c" | "m" | "mm" | "cc" | "cpp" | "cxx" | "C" | "s" | "S" | "swift"
-                            )
-                        )
-                    {
+                    if !is_source(source) || path.contains(['*', '?', '[']) {
                         return Err(format!("unsupported source {}", path));
                     }
                     if let Some(flags) = build
@@ -759,6 +817,32 @@ fn convert_project(
             };
             if let Err(e) = result {
                 project.note(format!("{}: {}", phase_kind, e));
+            }
+        }
+    }
+    let mut seen: BTreeSet<_> = output.src.iter().cloned()
+        .chain(files.iter().map(|(from, _)| from.clone())).collect();
+    for group in refs(target, "fileSystemSynchronizedGroups")? {
+        for path in project.synchronized_files(group, target_id)? {
+            if output.info_plist.as_ref() == Some(&path) || !seen.insert(path.clone()) {
+                continue;
+            }
+            let input = Path::new(&path);
+            if is_source(input) {
+                if path.contains(['*', '?', '[']) {
+                    return Err(format!("unsupported source {}", path));
+                }
+                output.src.push(path);
+                continue;
+            }
+            match input.extension().and_then(|ext| ext.to_str()) {
+                Some("h" | "hpp" | "hh" | "pch" | "entitlements" | "xcconfig" | "modulemap") => (),
+                Some("png" | "jpg" | "jpeg" | "gif" | "pdf" | "strings" | "stringsdict"
+                    | "plist" | "json" | "ttf" | "otf" | "wav" | "mp3" | "html" | "css" | "js") => {
+                    let localized = input.parent().and_then(Path::extension).is_some_and(|s| s == "lproj");
+                    project.resource_path(path, localized, false, &mut files, &mut trees)?;
+                }
+                _ => project.note(format!("{} needs review", path)),
             }
         }
     }
