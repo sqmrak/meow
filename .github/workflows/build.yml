@@ -82,7 +82,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libx11-dev libgl1-mesa-dev libfontconfig1-dev libfreetype-dev pkg-config
           tar -xzf cli/*.tar.gz -C cli --strip-components=1
-      - run: cargo test --locked --manifest-path gui/Cargo.toml
+      - run: cargo test --locked --release --manifest-path gui/Cargo.toml
       - run: cargo build --locked --release --manifest-path gui/Cargo.toml
       - name: Package and run both images
         env:
