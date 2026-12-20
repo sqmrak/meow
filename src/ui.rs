@@ -20,6 +20,22 @@ const GRAY: &str = "38;5;245";
 const YELLOW: &str = "38;5;221";
 const CYAN: &str = "38;5;117";
 
+pub fn about() {
+    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none()
+        && std::env::var("TERM").is_ok_and(|term| term != "dumb") && enable_ansi();
+    let version = format!("meow v{}", crate::VERSION);
+    let lines = ["", &version, "by sqmrak :3", "https://github.com/sqmrak/meow", ""];
+    for (i, cat) in CAT.lines().enumerate() {
+        let text = lines.get(i).copied().unwrap_or("");
+        if color {
+            println!("  \x1b[{}m{:<15}\x1b[0m  {}", PINK, cat, text);
+        } else {
+            println!("  {:<15}  {}", cat, text);
+        }
+    }
+    println!("\n  GPL-3.0 with the meow attribution term");
+}
+
 struct Active {
     id: usize,
     label: String,
