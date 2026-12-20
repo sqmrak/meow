@@ -50,4 +50,6 @@ pass an `.xcodeproj` or its parent directory. if the directory has a Makefile, d
 
 the importer reads explicit source, framework and resource phases, project and target build settings, and the source Info.plist named by `INFOPLIST_FILE`. the file stays in place. meow substitutes its build variables when it packages the app. ordinary resource files, localized files and folder references are copied into the app bundle. with no package table, `meow build` builds an ipa.
 
-review the notes before building. workspaces, synchronized source groups, xcconfig files, generated Info.plist keys, per-file flags, external targets, scripts, and resources that need apple's compilers require manual migration. xcode signing settings are replaced by meow's usual ldid signing.
+meow resolves `$(PLATFORM_NAME)` to `iphoneos` for device sdks. it scans synchronized folders attached to the selected target, skips hidden paths and applies membership exclusions. review linked files and unsupported resources in the notes. rerun migration into a separate file to compare changes after adding sources to a synchronized folder.
+
+review the notes before building. workspaces, xcconfig files, generated Info.plist keys, per-file flags, external targets, scripts, and resources that need apple's compilers require manual migration. xcode signing settings are replaced by meow's usual ldid signing.
