@@ -46,3 +46,7 @@ tests and android aar.
 - `ios-tools/` contains programs that run inside the guest.
 
 see the [docs index](docs/README.md) for firmware, graphics, networking and tests.
+
+## license
+
+brighton is licensed under the [GNU General Public License version 3](LICENSE) (GPL-3.0-only).

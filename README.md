@@ -131,10 +131,6 @@ a build step stale.
 
 ## license
 
-meow is under the GNU GPL version 3 with one additional term: a project that is built with meow names meow, its author and its repository in its readme. one line is enough:
+copyright (c) 2026 [sqmrak](https://github.com/sqmrak/meow)
 
-```
-built with meow by sqmrak, https://github.com/sqmrak/meow
-```
-
-the full text and the exact rules are in [LICENSE](LICENSE).
+meow is licensed under the [GNU General Public License version 3](LICENSE) (GPL-3.0-only).
