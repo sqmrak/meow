@@ -21,7 +21,7 @@ CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=x86_64-linux-musl-gcc \
   cargo build --locked --release --target x86_64-unknown-linux-musl
 ```
 
-cargo reads the musl linker setting from `gui/.cargo/config.toml` when run from `gui/`. the executable uses the host musl loader and `libgcc_s.so.1`, and loads the system window and opengl libraries at runtime. brighton still needs a separately built backend that can run on the host.
+cargo reads the musl linker setting from `gui/.cargo/config.toml` when run from `gui/`. the executable uses the host musl loader and `libgcc_s.so.1`, and loads the system window and opengl libraries at runtime. the brighton downloads for linux require glibc.
 
 PROJECT is a folder or a meow manifest. when a folder has a `meow.toml` in it or in a
 parent, meow opens that project. otherwise the folder opens with the file tree, editor
@@ -62,7 +62,7 @@ the gear at the bottom of the left rail, or `ctrl+,`, opens the settings. a sear
 - environment: variables set for every build, plan and clean of the window and for terminals opened afterwards. `SHELL` there chooses the shell of new terminals
 - key bindings: every shortcut of the window can be changed. click a shortcut and press the new keys, a shortcut needs the command key or a function key and one that another action uses is refused. only the changes are written, to `keys` next to `settings`
 - general: interface language (english, russian, simplified chinese, or japanese), and whether to reopen the last project when none is given
-- brighton: emulator checkout, Swift executable, guest storage, disk capacity, display scale (100% fits the device to the panel) and emulator terminal font size
+- brighton: optional local runtime or checkout, Swift executable for source builds, guest storage, disk capacity, display scale (100% fits the device to the panel) and emulator terminal font size
 
 environment variables are applied to the process of the window, so the meow library, the compilers it starts and every new terminal see them. a change waits until no build or plan is running and takes effect when the field loses focus, then the plan is read again. a variable that is taken out of the list gets its old value back. a row with no value is not applied. names that look like keys, tokens or passwords are shown as dots. use the folder button next to a variable to choose a file or directory as its value. the list is kept in `env` next to `settings`, readable by the owner only. terminals that are already open keep the variables they started with.
 

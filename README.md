@@ -31,7 +31,7 @@ in another directory, for example `PREFIX="$HOME/tools" bash install.sh`.
 ### linux editor
 
 use the same script to install the editor AppImage. it includes the CLI for packaging
-and verification. [brighton](docs/brighton.md) needs its own runtime or checkout.
+and verification. open [brighton](docs/brighton.md) and click **Install Brighton** to download the runtime from GitHub.
 
 ```bash
 bash install.sh --gui
