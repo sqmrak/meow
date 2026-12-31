@@ -261,7 +261,11 @@ messages! {
     "iOS packages", "Пакеты iOS", "iOS 软件包", "iOS パッケージ";
     "Hide Brighton", "Скрыть Brighton", "隐藏 Brighton", "Brighton を隠す";
     "Start iOS", "Запустить iOS", "启动 iOS", "iOS を起動";
-    "Install iOS 6 with Cydia", "Установить iOS 6 с Cydia", "安装带 Cydia 的 iOS 6", "Cydia 付きの iOS 6 をインストール";
+    "Install Brighton", "Установить Brighton", "安装 Brighton", "Brighton をインストール";
+    "Update Brighton", "Обновить Brighton", "更新 Brighton", "Brighton を更新";
+    "Installing Brighton…", "Установка Brighton…", "正在安装 Brighton…", "Brighton をインストール中…";
+    "Install iOS 6", "Установить iOS 6", "安装 iOS 6", "iOS 6 をインストール";
+    "Installing iOS 6…", "Установка iOS 6…", "正在安装 iOS 6…", "iOS 6 をインストール中…";
     "Saving the iOS disk…", "Сохранение диска iOS…", "正在保存 iOS 磁盘…", "iOS ディスクを保存中…";
     "Booting iOS…", "Загрузка iOS…", "正在启动 iOS…", "iOS を起動中…";
     "Waiting for iOS…", "Ожидание iOS…", "正在等待 iOS…", "iOS を待機中…";

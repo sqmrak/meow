@@ -58,6 +58,12 @@ const FRAME_BYTES: usize = WIDTH * HEIGHT * 4;
 const IPSW: &str = "iPod4,1_6.1.6_10B500_Restore.ipsw";
 const IPSW_URL: &str = "https://secure-appldnld.apple.com/iOS6.1/031-3211.20140221.Placef/iPod4,1_6.1.6_10B500_Restore.ipsw";
 
+enum Task {
+    Boot,
+    Install(Package),
+    Runtime,
+}
+
 enum Event {
     Status(&'static str),
     Started(ChildStdin, u16, PathBuf),
@@ -97,6 +103,7 @@ pub struct Brighton {
     package_events: Option<mpsc::Receiver<PackageEvent>>,
     package_worker: Option<JoinHandle<()>>,
     offline_package: bool,
+    runtime_only: bool,
     ssh_ready: bool,
 }
 
@@ -110,7 +117,7 @@ impl Brighton {
         ))
     }
 
-    fn start(&mut self, ctx: &egui::Context, config: &BrightonSettings, offline: Option<Package>) {
+    fn start(&mut self, ctx: &egui::Context, config: &BrightonSettings, task: Task) {
         let data = match data_dir(config) {
             Ok(data) => data,
             Err(error) => {
@@ -118,9 +125,14 @@ impl Brighton {
                 return;
             }
         };
-        self.offline_package = offline.is_some();
+        self.offline_package = matches!(task, Task::Install(_));
+        self.runtime_only = matches!(task, Task::Runtime);
         self.ssh_ready = false;
-        self.status = Some(if self.offline_package { "Preparing the disk…" } else { "Starting Brighton…" });
+        self.status = Some(match task {
+            Task::Install(_) => "Preparing the disk…",
+            Task::Boot => "Starting Brighton…",
+            Task::Runtime => "Installing Brighton…",
+        });
         self.error = None;
         self.texture = None;
         self.shown_frame = None;
@@ -130,7 +142,7 @@ impl Brighton {
         let ctx = ctx.clone();
         let config = config.clone();
         self.worker = Some(thread::spawn(move || {
-            let result = run(&data, &config, &send, &frame, &ctx, offline.as_ref());
+            let result = run(&data, &config, &send, &frame, &ctx, &task);
             let _ = send.send(Event::Finished(result));
             ctx.request_repaint();
         }));
@@ -176,7 +188,14 @@ impl Brighton {
                         *frame = None;
                     }
                     self.ssh_ready = false;
-                    if std::mem::take(&mut self.offline_package) {
+                    if std::mem::take(&mut self.runtime_only) {
+                        if let Err(error) = result {
+                            self.fail_queue(&error);
+                            self.error = Some(error);
+                        } else {
+                            self.package_result = Some(Ok(format!("Brighton · {}", tr("Ready"))));
+                        }
+                    } else if std::mem::take(&mut self.offline_package) {
                         self.finish_package(result);
                     } else {
                         self.error = result.err();
@@ -322,9 +341,9 @@ impl Brighton {
             if next.kind == PackageKind::Ipa {
                 let package = self.packages.pop_front().expect("queued package");
                 self.package_name = Some(package.name());
-                self.start(ctx, config, Some(package));
+                self.start(ctx, config, Task::Install(package));
             } else {
-                self.start(ctx, config, None);
+                self.start(ctx, config, Task::Boot);
             }
             return;
         }
@@ -424,21 +443,26 @@ impl Brighton {
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
                     if self.worker.is_none() {
-                        let installed = data_dir(&settings.brighton).ok()
-                            .is_some_and(|path| path.join("10B500/disk.hfs").is_file());
-                        let label = if installed {
+                        let data = data_dir(&settings.brighton).ok();
+                        let external = configured_path(&settings.brighton.source, "MEOW_BRIGHTON_ROOT").is_some()
+                            || std::env::current_exe().is_ok_and(|exe| exe.with_file_name("brighton").join("bin").is_dir());
+                        let runtime = if external { None } else { data.as_deref().and_then(managed_runtime) };
+                        let missing = !external && runtime.is_none();
+                        let label = if missing {
+                            "Install Brighton"
+                        } else if data.is_some_and(|path| path.join("10B500/disk.hfs").is_file()) {
                             "Start iOS"
                         } else {
-                            "Install iOS 6 with Cydia"
+                            "Install iOS 6"
                         };
-                        if ui
-                            .add(
-                                egui::Button::new(RichText::new(tr(label)).color(p.on_accent))
-                                    .fill(p.accent),
-                            )
-                            .clicked()
+                        if ui.add(egui::Button::new(RichText::new(tr(label)).color(p.on_accent))
+                            .fill(p.accent)).clicked()
                         {
-                            self.start(&ctx, &settings.brighton, None);
+                            self.start(&ctx, &settings.brighton, if missing { Task::Runtime } else { Task::Boot });
+                        } else if let Some(root) = runtime {
+                            if ui.button(tr("Update Brighton")).on_hover_text(root.display().to_string()).clicked() {
+                                self.start(&ctx, &settings.brighton, Task::Runtime);
+                            }
                         }
                     } else if self.input.is_some() {
                         if self.texture.is_some() && ui.button(tr("Device only"))
@@ -699,15 +723,53 @@ fn runtime_location(executable: &Path, configured: Option<PathBuf>) -> (PathBuf,
             return (root, has_runtime || !has_source);
         }
     }
-    if !has_bundle && cfg!(target_os = "linux") {
-        // cargo puts the executable below the checkout, while a distributed bundle has its own runtime
-        if let Some(root) = executable.ancestors().skip(2).find(|dir| {
-            dir.join("gui/Cargo.toml").is_file() && dir.join("brighton/Makefile").is_file()
-        }) {
-            return (root.join("brighton"), false);
-        }
-    }
     (bundled, true)
+}
+
+fn release_arch() -> &'static str {
+    if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" }
+}
+
+fn managed_runtime(data: &Path) -> Option<PathBuf> {
+    let dir = data.join("runtime");
+    let mut name = String::new();
+    File::open(dir.join("current")).ok()?.take(128).read_to_string(&mut name).ok()?;
+    let suffix = format!("-stable-{}-{}", std::env::consts::OS, release_arch());
+    let version = name.strip_prefix('v')?.strip_suffix(&suffix)?;
+    if version.split('.').count() != 3 || !version.split('.').all(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    let root = dir.join(name);
+    root.join("bin").is_dir().then_some(root)
+}
+
+fn python(executable: &Path, root: &Path) -> PathBuf {
+    if cfg!(windows) {
+        for path in [root.join("python/python.exe"), executable.with_file_name("python").join("python.exe")] {
+            if path.is_file() {
+                return path;
+            }
+        }
+        "python.exe".into()
+    } else {
+        "python3".into()
+    }
+}
+
+fn install_runtime(data: &Path, executable: &Path, log: &File) -> Result<PathBuf, String> {
+    let mut command = Command::new(python(executable, &executable.with_file_name("brighton")));
+    #[cfg(windows)]
+    windows_background(&mut command);
+    let status = command.args(["-I", "-B", "-c", include_str!("../packaging/brighton_runtime.py")])
+        .arg(data.join("runtime"))
+        .args([std::env::consts::OS, release_arch()])
+        .stdout(log.try_clone().map_err(|e| e.to_string())?)
+        .stderr(log.try_clone().map_err(|e| e.to_string())?)
+        .status().map_err(|e| format!("Brighton needs Python 3.11 or newer: {e}"))?;
+    if !status.success() {
+        return Err(format!("Brighton installation failed ({status})"));
+    }
+    managed_runtime(data).ok_or_else(|| "Missing Brighton runtime after installation".into())
 }
 
 fn require_runtime_file(path: &Path) -> Result<(), String> {
@@ -731,8 +793,12 @@ fn run(
     send: &mpsc::Sender<Event>,
     frame: &Mutex<Option<Arc<Vec<u8>>>>,
     ctx: &egui::Context,
-    offline: Option<&Package>,
+    task: &Task,
 ) -> Result<(), String> {
+    let offline = match task {
+        Task::Install(package) => Some(package),
+        _ => None,
+    };
     fs::create_dir_all(data).map_err(|error| error.to_string())?;
     let lock = File::options()
         .create(true)
@@ -750,11 +816,25 @@ fn run(
     };
     let result = (|| {
         let executable = std::env::current_exe().map_err(|error| format!("Brighton: {error}"))?;
-        let (root, packaged) = runtime_location(&executable, configured_path(&config.source, "MEOW_BRIGHTON_ROOT"));
+        let configured = configured_path(&config.source, "MEOW_BRIGHTON_ROOT");
+        let (mut root, packaged) = runtime_location(&executable, configured.clone());
+        if matches!(task, Task::Runtime) {
+            status("Installing Brighton…");
+            install_runtime(data, &executable, &log)?;
+            return Ok(());
+        }
+        if configured.is_none() && !root.join("bin").is_dir() {
+            root = if let Some(installed) = managed_runtime(data) {
+                installed
+            } else {
+                status("Installing Brighton…");
+                install_runtime(data, &executable, &log)?
+            };
+        }
         let root = std::path::absolute(&root).map_err(|error| format!("Brighton runtime at {}: {error}", root.display()))?;
         let bin = root.join("bin");
         if packaged && !bin.is_dir() {
-            return Err(format!("Brighton runtime is missing at {}. Extract the entire meow ZIP and keep the brighton folder next to meow.", bin.display()));
+            return Err(format!("Brighton runtime is missing at {}. Check the runtime folder in Settings or leave it empty to install from GitHub.", bin.display()));
         }
         #[cfg(target_os = "linux")]
         let (bin, swift, libraries) = if packaged {
@@ -904,21 +984,19 @@ fn run(
                     }
                     downloaded
                 };
-                status("Installing iOS 6 and Cydia…");
+                status("Installing iOS 6…");
                 let guest = stage.join("guest");
+                let mut prepare = Command::new(python(&executable, &root));
+                // embedded python ignores the script directory when resolving stage_cydia
                 #[cfg(windows)]
-                let python = root.join("python/python.exe");
-                #[cfg(windows)]
-                require_runtime_file(&python)?;
+                prepare.args(["-B", "-c", "import runpy,sys;sys.argv.pop(0);sys.path.insert(0,'scripts');runpy.run_path(sys.argv[0],run_name='__main__')"]);
                 #[cfg(not(windows))]
-                let python = "python3";
-                let mut prepare = Command::new(python);
+                prepare.arg("-B");
                 if (packaged || cfg!(windows)) && std::env::var_os("BRIGHTON_CYDIA_CACHE").is_none() {
                     prepare.env("BRIGHTON_CYDIA_CACHE", data.join("cydia-packages"));
                 }
                 exec(
                     prepare
-                        .arg("-B")
                         .arg(root.join("scripts/prepare_ios.py"))
                         .arg(archive)
                         .arg(&guest)
@@ -1114,21 +1192,18 @@ mod tests {
     }
 
     #[test]
-    fn cargo_builds_use_the_brighton_source_inside_meow() {
-        let checkout = std::env::temp_dir().join(format!("meow-brighton-checkout-{}", std::process::id()));
-        let gui = checkout.join("gui");
-        let source = checkout.join("brighton");
-        let executable = gui.join("target/release/meow");
-        std::fs::create_dir_all(&gui).unwrap();
-        std::fs::create_dir(&source).unwrap();
-        std::fs::File::create(gui.join("Cargo.toml")).unwrap();
-        std::fs::File::create(source.join("Makefile")).unwrap();
-        assert_eq!(runtime_location(&executable, None), (source, false));
-
-        let bundled = executable.with_file_name("brighton");
-        std::fs::create_dir_all(bundled.join("bin")).unwrap();
-        assert_eq!(runtime_location(&executable, None), (bundled, true));
-        std::fs::remove_dir_all(checkout).unwrap();
+    fn managed_runtime_requires_a_local_release_for_this_host() {
+        let data = std::env::temp_dir().join(format!("meow-brighton-cache-{}", std::process::id()));
+        let dir = data.join("runtime");
+        let name = format!("v2.2.0-stable-{}-{}", std::env::consts::OS, release_arch());
+        fs::create_dir_all(dir.join(&name).join("bin")).unwrap();
+        for invalid in ["../other", "v../2.2.0", "v2.2.0-stable-other-x64"] {
+            fs::write(dir.join("current"), invalid).unwrap();
+            assert!(managed_runtime(&data).is_none());
+        }
+        fs::write(dir.join("current"), &name).unwrap();
+        assert_eq!(managed_runtime(&data), Some(dir.join(name)));
+        fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
@@ -1157,6 +1232,36 @@ mod tests {
         let result = make.wait_with_output().unwrap();
         assert!(result.status.success());
         assert_eq!(result.stdout, path.to_str().unwrap().as_bytes());
+    }
+
+    #[test]
+    #[ignore = "downloads the current Brighton release from GitHub"]
+    fn installs_brighton_without_starting_ios() {
+        let data = std::env::temp_dir().join(format!("meow brighton download {}", std::process::id()));
+        fs::create_dir(&data).unwrap();
+        let config = BrightonSettings { storage: data.display().to_string(), ..Default::default() };
+        let mut guest = Brighton::default();
+        let ctx = egui::Context::default();
+        for _ in 0..2 {
+            guest.start(&ctx, &config, Task::Runtime);
+            let events = guest.events.take().unwrap();
+            loop {
+                match events.recv_timeout(Duration::from_secs(930)).unwrap() {
+                    Event::Status(_) => continue,
+                    Event::Finished(result) => {
+                        result.unwrap();
+                        break;
+                    }
+                    _ => panic!("runtime installation started the guest"),
+                }
+            }
+            guest.worker.take().unwrap().join().unwrap();
+            let root = managed_runtime(&data).unwrap();
+            assert!(root.join("bin").join(format!("brighton-desktop{}", std::env::consts::EXE_SUFFIX)).is_file());
+            assert!(!data.join("10B500").exists());
+            assert!(!data.join(IPSW).exists());
+        }
+        fs::remove_dir_all(data).unwrap();
     }
 
     #[test]
@@ -1210,7 +1315,7 @@ mod tests {
             package
         });
         if stopped_deb.is_none() {
-            guest.start(&ctx, &config, None);
+            guest.start(&ctx, &config, Task::Boot);
         }
         let receive = guest.events.take().unwrap();
         let worker = guest.worker.take().unwrap();
