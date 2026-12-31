@@ -16,7 +16,7 @@ ARCHES = {"amd64": "x86-64", "x86_64": "x86-64", "arm64": "arm64", "aarch64": "a
 RUST_ARCH = {"x86-64": "x86_64", "arm64": "aarch64"}
 RUST_OS = {"linux": "unknown-linux-gnu", "macos": "apple-darwin", "windows": "pc-windows-msvc"}
 TARGETS = {f"{system}-{arch}": (system, arch) for system in RUST_OS for arch in RUST_ARCH}
-BACKENDS = ("brighton-desktop", "BrightonIOSPrep", "BrightonDiskTool")
+
 
 
 def binary_target(path):
@@ -60,13 +60,6 @@ def copy_python(runtime, dest, arch):
         if binary.suffix.lower() in {".dll", ".pyd"}:
             verify(binary, "windows", arch)
     shutil.copytree(runtime, dest)
-    paths = list(dest.glob("python*._pth"))
-    if len(paths) != 1:
-        raise ValueError("use the Windows embeddable Python distribution with one python*._pth")
-    pth = paths[0]
-    entries = pth.read_text(encoding="utf-8").splitlines()
-    if "../scripts" not in entries:
-        pth.write_text("\n".join([*entries, "../scripts", ""]), encoding="utf-8")
 
 
 def cargo_environment():
@@ -81,8 +74,8 @@ def cargo_environment():
     return env
 
 
-def check_build_paths(stage, brighton_root):
-    paths = [ROOT, brighton_root]
+def check_build_paths(stage):
+    paths = [ROOT]
     if len(Path.home().parts) > 2:
         paths.append(Path.home())
     prefixes = {text.encode(encoding) for path in paths
@@ -103,12 +96,8 @@ def package(args):
     if target not in TARGETS:
         raise ValueError(f"unsupported desktop target: {target}")
     system, arch = TARGETS[target]
-    if args.gui_binary and not args.brighton_bin:
-        raise ValueError("--gui-binary needs --brighton-bin")
     if args.gui_binary and args.rust_target:
         raise ValueError("--rust-target only applies when building the GUI")
-    if target != default and not args.brighton_bin:
-        raise ValueError("the Brighton build needs a matching host; use --brighton-bin for cross-built inputs")
     windows = system == "windows"
     cpu = RUST_ARCH[arch]
     triple = args.rust_target or f"{cpu}-{RUST_OS[system]}"
@@ -119,32 +108,15 @@ def package(args):
             rust_targets.add(f"{cpu}-pc-windows-gnu")
     if triple not in rust_targets:
         raise ValueError(f"{triple} is not a Rust target for {target}")
-    if windows and not args.python_runtime:
-        raise ValueError("--python-runtime is required for Windows packaging")
+    if args.python_runtime and not windows:
+        raise ValueError("--python-runtime only applies to Windows")
     ext = ".exe" if windows else ""
     name = f"meow{ext}"
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="meow-desktop-", dir=args.output) as work_dir:
         work = Path(work_dir)
         stage = work / "package"
-        brighton = stage / "brighton"
-        bin_dir = brighton / "bin"
-        bin_dir.mkdir(parents=True)
-        runtime = args.brighton_bin
-        if runtime is None:
-            runtime = work / "runtime"
-            command = [sys.executable, "-B", args.brighton_root / "build.py", "--output", runtime,
-                       "--work", work / "backend"]
-            for option in ("cc", "swift", "swift_runtime", "graphics", "zlib"):
-                if value := getattr(args, option):
-                    command += [f"--{option.replace('_', '-')}", value]
-            subprocess.run(command, check=True)
-
-        # the standalone runtime also contains scripts and guest assets that the bundle stages separately
-        for source in runtime.iterdir():
-            if source.is_file():
-                shutil.copy2(source, bin_dir)
-
+        stage.mkdir()
         gui = args.gui_binary
         if gui is None:
             cargo_target = ROOT / "target" / "desktop-gui"
@@ -157,28 +129,11 @@ def package(args):
         for lib in args.gui_library:
             verify(lib, system, arch)
             shutil.copy2(lib, stage)
-        for executable in BACKENDS:
-            binary = bin_dir / f"{executable}{ext}"
-            verify(binary, system, arch)
-            if not windows:
-                binary.chmod(binary.stat().st_mode | 0o111)
-        for library in bin_dir.iterdir():
-            if library.suffix in {".dll", ".dylib", ".so"} or ".so." in library.name:
-                verify(library, system, arch)
         if not windows:
             meow = stage / name
             meow.chmod(meow.stat().st_mode | 0o111)
-        if windows:
-            copy_python(args.python_runtime, brighton / "python", arch)
-
-        for folder in ("scripts", "ios-tools/cydia", "ios-tools/prebuilt"):
-            if folder == "scripts":
-                (brighton / folder).mkdir()
-                for script in ("prepare_ios.py", "stage_cydia.py"):
-                    shutil.copy2(args.brighton_root / folder / script, brighton / folder)
-            else:
-                shutil.copytree(args.brighton_root / folder, brighton / folder,
-                                ignore=shutil.ignore_patterns("first_boot_state.plist"))
+        if args.python_runtime:
+            copy_python(args.python_runtime, stage / "python", arch)
 
         licenses = stage / "licenses"
         licenses.mkdir()
@@ -187,7 +142,7 @@ def package(args):
             shutil.copy2(license_file, licenses)
         for license_file in args.license:
             shutil.copy2(license_file, licenses)
-        check_build_paths(stage, args.brighton_root)
+        check_build_paths(stage)
         archive = args.output / f"meow-{target}.zip"
         temporary = work / archive.name
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as output:
@@ -206,23 +161,14 @@ def absolute(value):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Build and package meow with Brighton.")
+    parser = argparse.ArgumentParser(description="Build and package the meow editor.")
     parser.add_argument("--target", choices=sorted(TARGETS), help="default: native host")
     parser.add_argument("--output", type=absolute, default=ROOT / "target/desktop")
     parser.add_argument("--gui-binary", type=absolute, help="already-built meow GUI")
-    parser.add_argument("--brighton-root", type=absolute,
-                        default=os.environ.get("MEOW_BRIGHTON_ROOT") or ROOT / "brighton",
-                        help="Brighton source checkout")
-    parser.add_argument("--brighton-bin", type=absolute, help="already-built Brighton binaries and runtime libraries")
     parser.add_argument("--rust-target", help="Rust target triple for the GUI build")
     parser.add_argument("--gui-library", type=absolute, action="append", default=[], help="additional GUI runtime library")
     parser.add_argument("--python-runtime", type=absolute, help="unpacked Windows embeddable Python")
     parser.add_argument("--license", type=absolute, action="append", default=[], help="additional runtime license")
-    parser.add_argument("--cc", help="native clang executable")
-    parser.add_argument("--swift", help="native swiftc executable")
-    parser.add_argument("--swift-runtime", type=absolute, help="additional Swift runtime library directory")
-    parser.add_argument("--graphics", type=absolute, help="native ANGLE SDK for macOS or Windows")
-    parser.add_argument("--zlib", type=absolute, help="native Windows zlib SDK")
     try:
         package(parser.parse_args())
     except (OSError, ValueError, struct.error, subprocess.CalledProcessError) as error:
