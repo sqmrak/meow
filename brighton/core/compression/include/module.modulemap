@@ -1,4 +1,0 @@
-module BrightonCompression {
-    header "brighton_inflate.h"
-    export *
-}

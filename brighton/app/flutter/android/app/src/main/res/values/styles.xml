@@ -1,6 +1,0 @@
-<resources>
-    <style name="BrightonTheme" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#19120e</item>
-    </style>
-    <style name="BrightonLaunch" parent="BrightonTheme" />
-</resources>

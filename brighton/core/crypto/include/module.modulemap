@@ -1,5 +1,0 @@
-module BrightonCrypto {
-    header "brighton_aes.h"
-    header "brighton_hash.h"
-    export *
-}

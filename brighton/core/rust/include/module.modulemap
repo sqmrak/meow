@@ -1,4 +1,0 @@
-module BrightonRust {
-    header "brighton_rust.h"
-    export *
-}
